@@ -13,6 +13,7 @@ struct app_config app_cfg = {
 	.mqtt_port = CONFIG_APP_MQTT_PORT,
 	.topic_prefix = CONFIG_APP_MQTT_TOPIC_PREFIX,
 	.discovery_prefix = CONFIG_APP_HA_DISCOVERY_PREFIX,
+	.led_max_pct = CONFIG_APP_LED_MAX_BRIGHTNESS_PCT,
 };
 
 static char device_id[2 * 8 + 1];
@@ -33,14 +34,14 @@ static int read_str(size_t len, settings_read_cb read_cb, void *cb_arg, char *ds
 	if (rc < 0) {
 		return rc;
 	}
+	/* `settings write string` stores no terminating NUL. */
 	dst[rc] = '\0';
-	/* `settings write string` stores the terminating NUL too. */
 	return 0;
 }
 
 static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg)
 {
-	char port[8];
+	char port[8]; /* numeric values */
 
 	if (!strcmp(key, "host")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_host, sizeof(app_cfg.mqtt_host));
@@ -49,6 +50,13 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 
 		if (rc == 0) {
 			app_cfg.mqtt_port = (uint16_t)strtoul(port, NULL, 10);
+		}
+		return rc;
+	} else if (!strcmp(key, "max_bri")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			app_cfg.led_max_pct = CLAMP(strtoul(port, NULL, 10), 1, 100);
 		}
 		return rc;
 	} else if (!strcmp(key, "user")) {

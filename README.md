@@ -11,7 +11,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Feature | How |
 |---|---|
 | Bootloader | MCUboot via sysbuild (swap using offset), **default development key** |
-| Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4 |
+| Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
 | Names | DNS from DHCP, `.local` via mDNS resolver; device answers as `zled-<mac>.local` |
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
 | Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, availability (LWT) |
@@ -53,13 +53,20 @@ settings write string app/user <user>
 settings write string app/pass <password>
 settings write string app/prefix zled
 settings write string app/discovery homeassistant
+settings write string app/max_bri 100
 kernel reboot cold
 ```
 
 Defaults come from `Kconfig` (`APP_MQTT_HOST=homeassistant.local`, port 1883, prefix `zled`,
-discovery prefix `homeassistant`).
+discovery prefix `homeassistant`, max brightness 100 %).
 
 LED test: `led rgb 255 0 0`, `led bri 64`, `led off`.
+
+### Maximum brightness
+
+`app/max_bri` (1-100 %) caps the physical LED output, e.g. to limit a strip's current.
+Home Assistant still sees and sends the full 0-255 brightness; the cap is applied on top.
+`led max` shows it, `led max 40` sets and stores it and applies it at once.
 
 ## MQTT topics
 
@@ -85,6 +92,8 @@ smpmgr --ip zled-<id>.local image state-read          # note slot 1 hash
 smpmgr --ip zled-<id>.local image state-write <hash>  # mark for test
 smpmgr --ip zled-<id>.local os reset
 ```
+
+A full upload takes about 15 s. If a chunk times out, run `image upload` again.
 
 MCUboot swaps to the new image; the app confirms itself on boot. If it never boots far
 enough to confirm, the next reset reverts to the old one.

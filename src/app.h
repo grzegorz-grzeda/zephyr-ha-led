@@ -13,6 +13,7 @@ struct app_config {
 	char mqtt_pass[64];
 	char topic_prefix[32];
 	char discovery_prefix[32];
+	uint8_t led_max_pct; /* 1-100, caps the physical output */
 };
 
 extern struct app_config app_cfg;
@@ -30,6 +31,8 @@ struct led_state {
 int led_init(void);
 struct led_state led_get(void);
 int led_set(const struct led_state *s);
+/* Set and store the output cap (1-100 %), applied at once. */
+int led_set_max_pct(uint8_t pct);
 
 void wifi_start(void);
 

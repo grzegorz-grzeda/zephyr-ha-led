@@ -18,6 +18,14 @@ config APP_HA_DISCOVERY_PREFIX
 	string "Default Home Assistant discovery prefix"
 	default "homeassistant"
 
+config APP_LED_MAX_BRIGHTNESS_PCT
+	int "Default maximum LED output in percent"
+	range 1 100
+	default 100
+	help
+	  Caps the physical output; Home Assistant still sees 0-255.
+	  Runtime: settings key app/max_bri or shell `led max <pct>`.
+
 endmenu
 
 source "Kconfig.zephyr"

@@ -3,6 +3,18 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.2.0] - 2026-12-08
+
+### Added
+
+- Maximum LED brightness in percent: setting `app/max_bri`, shell `led max [1-100]`
+  (stored, applied at once). HA keeps the full 0-255 scale.
+
+### Fixed
+
+- SMP uploads over Wi-Fi timed out: Wi-Fi power save off (RTT ~100 ms → ~5 ms) and
+  slot 1 erased progressively instead of all at once on the first chunk.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added
