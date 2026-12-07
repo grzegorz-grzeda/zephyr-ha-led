@@ -26,6 +26,15 @@ config APP_LED_MAX_BRIGHTNESS_PCT
 	  Caps the physical output; Home Assistant still sees 0-255.
 	  Runtime: settings key app/max_bri or shell `led max <pct>`.
 
+config APP_LED_TRANSITION_MS
+	int "Default LED transition in ms"
+	range 0 60000
+	default 500
+	help
+	  Used when a command gives no transition (HA UI clicks, shell).
+	  An explicit transition, 0 included, wins.
+	  Runtime: settings key app/fade_ms or shell `led fade <ms>`.
+
 endmenu
 
 source "Kconfig.zephyr"

@@ -55,11 +55,12 @@ settings write string app/pass <password>
 settings write string app/prefix zled
 settings write string app/discovery homeassistant
 settings write string app/max_bri 100
+settings write string app/fade_ms 500
 kernel reboot cold
 ```
 
 Defaults come from `Kconfig` (`APP_MQTT_HOST=homeassistant.local`, port 1883, prefix `zled`,
-discovery prefix `homeassistant`, max brightness 100 %).
+discovery prefix `homeassistant`, max brightness 100 %, default fade 500 ms).
 
 LED test: `led rgb 255 0 0`, `led rgb 0 0 255 2000` (2 s fade), `led bri 64`, `led fx rainbow`,
 `led fx none`, `led off`.
@@ -73,7 +74,14 @@ Twinkle. The device renders them itself (about 33 frames/s), so they stay smooth
 MQTT traffic. Fire and Candle use their own colors; the others use the light's color.
 Chase runs along a strip; on a single LED it blinks. Pick None to stop an effect.
 
-`transition` (seconds, fractions allowed) fades color and brightness, also on/off:
+`transition` (seconds, fractions allowed) fades color and brightness, also on/off. Without
+it (UI clicks, shell commands without `[ms]`) the default fade applies: `app/fade_ms`,
+`led fade` shows it, `led fade 1000` sets and stores it, `led fade 0` turns it off.
+An explicit `transition: 0` is always instant.
+
+Colors fade through HSV, the short way round the hue wheel: red → blue passes magenta,
+red → green passes yellow, no dark or muddy middle. Brightness fades linearly in perceived
+level; gamma correction (2.2) turns it into LED duty, so dimming looks even.
 
 ```yaml
 action: light.turn_on
@@ -83,7 +91,8 @@ data: {rgb_color: [255, 80, 0], transition: 3}
 
 ### Maximum brightness
 
-`app/max_bri` (1-100 %) caps the physical LED output, e.g. to limit a strip's current.
+`app/max_bri` (1-100 %) caps the physical LED output, e.g. to limit a strip's current. It
+applies after gamma correction, so 40 % means 40 % of the full-white current.
 Home Assistant still sees and sends the full 0-255 brightness; the cap is applied on top.
 `led max` shows it, `led max 40` sets and stores it and applies it at once.
 

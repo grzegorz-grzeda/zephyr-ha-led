@@ -14,6 +14,7 @@ struct app_config app_cfg = {
 	.topic_prefix = CONFIG_APP_MQTT_TOPIC_PREFIX,
 	.discovery_prefix = CONFIG_APP_HA_DISCOVERY_PREFIX,
 	.led_max_pct = CONFIG_APP_LED_MAX_BRIGHTNESS_PCT,
+	.led_fade_ms = CONFIG_APP_LED_TRANSITION_MS,
 };
 
 static char device_id[2 * 8 + 1];
@@ -57,6 +58,13 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 
 		if (rc == 0) {
 			app_cfg.led_max_pct = CLAMP(strtoul(port, NULL, 10), 1, 100);
+		}
+		return rc;
+	} else if (!strcmp(key, "fade_ms")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			app_cfg.led_fade_ms = (uint16_t)MIN(strtoul(port, NULL, 10), 60000);
 		}
 		return rc;
 	} else if (!strcmp(key, "user")) {

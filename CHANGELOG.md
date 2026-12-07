@@ -3,6 +3,19 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- Default transition for commands without one (HA UI clicks, shell): setting
+  `app/fade_ms`, shell `led fade [ms]`, default 500 ms (`APP_LED_TRANSITION_MS`).
+
+### Changed
+
+- Colors fade through HSV, the short way round the hue wheel, instead of straight RGB.
+- Gamma correction (2.2) on the LED output: dimming and fades look even. The brightness cap
+  applies after it, on the physical output.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

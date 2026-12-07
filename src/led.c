@@ -3,9 +3,13 @@
  * LED strip: color, brightness, output cap, effects and transitions.
  *
  * A command sets the target state. The displayed color and brightness fade
- * from what is shown now to the target over the transition time. Effects
- * shape each pixel on top of that. A delayed work item renders every
- * TICK_MS while an effect runs or a fade is in progress, and stops after.
+ * from what is shown now to the target over the transition time: the color
+ * through HSV (the short way round the hue wheel, so red → blue passes
+ * magenta, not a dark mix), the brightness linearly. Effects shape each pixel
+ * on top of that. Gamma correction maps the result to LED duty, so equal
+ * steps look equal; the output cap applies after it, on the physical output.
+ * A delayed work item renders every TICK_MS while an effect runs or a fade
+ * is in progress, and stops after.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +45,26 @@ enum {
 
 static const char *const fx_names[FX_COUNT] = {
 	"None", "Rainbow", "Breathe", "Chase", "Fire", "Candle", "Strobe", "Twinkle",
+};
+
+/* Gamma 2.2: perceived level (0-255) → LED duty. Non-zero stays non-zero. */
+static const uint8_t gamma8[256] = {
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2,
+	3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6,
+	6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 11, 11, 11, 12,
+	12, 13, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 19,
+	20, 20, 21, 22, 22, 23, 23, 24, 25, 25, 26, 26, 27, 28, 28, 29,
+	30, 30, 31, 32, 33, 33, 34, 35, 35, 36, 37, 38, 39, 39, 40, 41,
+	42, 43, 43, 44, 45, 46, 47, 48, 49, 49, 50, 51, 52, 53, 54, 55,
+	56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+	73, 74, 75, 76, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 90,
+	91, 93, 94, 95, 97, 98, 99, 100, 102, 103, 105, 106, 107, 109, 110, 111,
+	113, 114, 116, 117, 119, 120, 121, 123, 124, 126, 127, 129, 130, 132, 133, 135,
+	137, 138, 140, 141, 143, 145, 146, 148, 149, 151, 153, 154, 156, 158, 159, 161,
+	163, 165, 166, 168, 170, 172, 173, 175, 177, 179, 181, 182, 184, 186, 188, 190,
+	192, 194, 196, 197, 199, 201, 203, 205, 207, 209, 211, 213, 215, 217, 219, 221,
+	223, 225, 227, 229, 231, 234, 236, 238, 240, 242, 244, 246, 248, 251, 253, 255,
 };
 
 /* What is shown: color and brightness, brightness 0 when off. */
@@ -80,42 +104,107 @@ static bool fading(int64_t now)
 	return fade_ms && now < fade_start + fade_ms;
 }
 
+
+#define HUE_MAX 1536 /* 6 sectors of 256 */
+
+struct hsv {
+	int32_t h; /* 0..HUE_MAX-1 */
+	uint8_t s, v;
+};
+
+static struct hsv rgb_to_hsv(uint8_t r, uint8_t g, uint8_t b)
+{
+	uint8_t max = MAX(r, MAX(g, b));
+	uint8_t min = MIN(r, MIN(g, b));
+	int32_t d = max - min;
+	struct hsv o = {.v = max};
+
+	if (d == 0) {
+		return o; /* grey: no hue, no saturation */
+	}
+	o.s = (uint8_t)(d * 255 / max);
+	if (max == r) {
+		o.h = (g - b) * 256 / d;
+	} else if (max == g) {
+		o.h = 512 + (b - r) * 256 / d;
+	} else {
+		o.h = 1024 + (r - g) * 256 / d;
+	}
+	if (o.h < 0) {
+		o.h += HUE_MAX;
+	}
+	return o;
+}
+
+static struct led_rgb hsv_to_rgb(int32_t h, uint8_t s, uint8_t v)
+{
+	uint32_t f = (uint32_t)h % 256;
+	uint8_t p = (uint8_t)(v * (255 - s) / 255);
+	uint8_t q = (uint8_t)(v * (255 - s * f / 255) / 255);
+	uint8_t t = (uint8_t)(v * (255 - s * (255 - f) / 255) / 255);
+
+	switch (((uint32_t)h / 256) % 6) {
+	case 0:
+		return (struct led_rgb){.r = v, .g = t, .b = p};
+	case 1:
+		return (struct led_rgb){.r = q, .g = v, .b = p};
+	case 2:
+		return (struct led_rgb){.r = p, .g = v, .b = t};
+	case 3:
+		return (struct led_rgb){.r = p, .g = q, .b = v};
+	case 4:
+		return (struct led_rgb){.r = t, .g = p, .b = v};
+	default:
+		return (struct led_rgb){.r = v, .g = p, .b = q};
+	}
+}
+
+/* Hue 0-255 at full saturation and value. */
+static struct led_rgb hue(uint8_t h)
+{
+	return hsv_to_rgb((int32_t)h * HUE_MAX / 256, 255, 255);
+}
+
+/* Color between `a` and `b` at p/1024, through HSV. */
+static struct led_rgb blend(const struct shown *a, const struct shown *b, uint32_t p)
+{
+	struct hsv x = rgb_to_hsv(a->r, a->g, a->b);
+	struct hsv y = rgb_to_hsv(b->r, b->g, b->b);
+
+	/* Black has no hue or saturation, grey no hue: take the other end's. */
+	if (x.v == 0) {
+		x.s = y.s;
+	}
+	if (y.v == 0) {
+		y.s = x.s;
+	}
+	if (x.s == 0) {
+		x.h = y.h;
+	}
+	if (y.s == 0) {
+		y.h = x.h;
+	}
+	int32_t dh = y.h - x.h;
+
+	if (dh > HUE_MAX / 2) {
+		dh -= HUE_MAX;
+	} else if (dh < -HUE_MAX / 2) {
+		dh += HUE_MAX;
+	}
+	int32_t h = (x.h + dh * (int32_t)p / 1024 + HUE_MAX) % HUE_MAX;
+
+	return hsv_to_rgb(h, lerp8(x.s, y.s, p), lerp8(x.v, y.v, p));
+}
+
 static struct shown shown_at(int64_t now)
 {
 	if (!fading(now)) {
 		return to;
 	}
 	uint32_t p = (uint32_t)((now - fade_start) * 1024 / fade_ms);
+	struct led_rgb c = blend(&from, &to, p);
 
-	return (struct shown){
-		.r = lerp8(from.r, to.r, p),
-		.g = lerp8(from.g, to.g, p),
-		.b = lerp8(from.b, to.b, p),
-		.bri = lerp8(from.bri, to.bri, p),
-	};
-}
-
-/* Hue 0-255 at full saturation and value. */
-static struct led_rgb hue(uint8_t h)
-{
-	uint8_t region = h / 43;
-	uint8_t up = (uint8_t)((h - region * 43) * 6);
-	uint8_t down = 255 - up;
-
-	switch (region) {
-	case 0:
-		return (struct led_rgb){.r = 255, .g = up, .b = 0};
-	case 1:
-		return (struct led_rgb){.r = down, .g = 255, .b = 0};
-	case 2:
-		return (struct led_rgb){.r = 0, .g = 255, .b = up};
-	case 3:
-		return (struct led_rgb){.r = 0, .g = down, .b = 255};
-	case 4:
-		return (struct led_rgb){.r = up, .g = 0, .b = 255};
-	default:
-		return (struct led_rgb){.r = 255, .g = 0, .b = down};
-	}
+	return (struct shown){.r = c.r, .g = c.g, .b = c.b, .bri = lerp8(from.bri, to.bri, p)};
 }
 
 /* One pixel of the effect: its color and level (0-255). */
@@ -171,10 +260,16 @@ static void effect_pixel(size_t i, uint32_t t, const struct shown *base, struct 
 	}
 }
 
-/* Brightness is HA's 0-255; level and the output cap (percent) apply on top. */
+/*
+ * Color × effect level × brightness (HA's 0-255) is a perceived level; gamma
+ * turns it into duty, then the output cap (percent) limits the physical
+ * output, so 40 % means 40 % of the current.
+ */
 static uint8_t out(uint8_t c, uint8_t level, uint8_t bri)
 {
-	return (uint8_t)((uint32_t)c * level * bri * app_cfg.led_max_pct / (255U * 255U * 100U));
+	uint8_t perceived = (uint8_t)((uint32_t)c * level * bri / (255U * 255U));
+
+	return (uint8_t)(gamma8[perceived] * app_cfg.led_max_pct / 100U);
 }
 
 /* Render the frame for `now`. Returns true while more frames are needed. */
@@ -220,7 +315,7 @@ int led_init(void)
 		return -ENODEV;
 	}
 	rng = sys_rand32_get() | 1;
-	return led_set(&state);
+	return led_set_fade(&state, 0);
 }
 
 struct led_state led_get(void)
@@ -260,7 +355,17 @@ int led_set_fade(const struct led_state *s, uint32_t transition_ms)
 
 int led_set(const struct led_state *s)
 {
-	return led_set_fade(s, 0);
+	return led_set_fade(s, app_cfg.led_fade_ms);
+}
+
+int led_set_default_fade(uint16_t ms)
+{
+	char val[6];
+
+	app_cfg.led_fade_ms = MIN(ms, 60000);
+	snprintf(val, sizeof(val), "%u", app_cfg.led_fade_ms);
+	/* Stored like `settings write string`: the characters, no NUL. */
+	return settings_save_one("app/fade_ms", val, strlen(val));
 }
 
 int led_effect_count(void)
@@ -297,7 +402,10 @@ int led_set_max_pct(uint8_t pct)
 	return settings_save_one("app/max_bri", val, strlen(val));
 }
 
-/* Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] | max [1-100] */
+/*
+ * Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] |
+ * max [1-100] | fade [ms]. Without [ms] changes use the default fade.
+ */
 static int cmd_on_off(const struct shell *sh, size_t argc, char **argv)
 {
 	struct led_state s = led_get();
@@ -317,7 +425,7 @@ static int cmd_rgb(const struct shell *sh, size_t argc, char **argv)
 	s.r = (uint8_t)strtoul(argv[1], NULL, 0);
 	s.g = (uint8_t)strtoul(argv[2], NULL, 0);
 	s.b = (uint8_t)strtoul(argv[3], NULL, 0);
-	int rc = led_set_fade(&s, argc > 4 ? strtoul(argv[4], NULL, 0) : 0);
+	int rc = argc > 4 ? led_set_fade(&s, strtoul(argv[4], NULL, 0)) : led_set(&s);
 
 	mqtt_ha_state_changed();
 	return rc;
@@ -370,6 +478,20 @@ static int cmd_max(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_fade(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc == 2) {
+		int rc = led_set_default_fade((uint16_t)MIN(strtoul(argv[1], NULL, 0), 60000));
+
+		if (rc) {
+			shell_error(sh, "failed: %d", rc);
+			return rc;
+		}
+	}
+	shell_print(sh, "default fade %u ms", app_cfg.led_fade_ms);
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD(on, NULL, "Turn on", cmd_on_off),
 	SHELL_CMD(off, NULL, "Turn off", cmd_on_off),
@@ -377,5 +499,6 @@ SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD_ARG(bri, NULL, "Set brightness: bri <0-255>", cmd_bri, 2, 0),
 	SHELL_CMD_ARG(fx, NULL, "Effects: fx [name]", cmd_fx, 1, 1),
 	SHELL_CMD_ARG(max, NULL, "Output cap, stored: max [1-100]", cmd_max, 1, 1),
+	SHELL_CMD_ARG(fade, NULL, "Default fade, stored: fade [0-60000 ms]", cmd_fade, 1, 1),
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(led, &led_cmds, "LED strip", NULL);

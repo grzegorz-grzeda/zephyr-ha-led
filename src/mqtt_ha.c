@@ -222,7 +222,11 @@ static void handle_command(char *buf, size_t len)
 			LOG_WRN("unknown effect %s", cmd.effect);
 		}
 	}
-	led_set_fade(&s, (fields & BIT(4)) ? seconds_to_ms(&cmd.transition) : 0);
+	if (fields & BIT(4)) {
+		led_set_fade(&s, seconds_to_ms(&cmd.transition));
+	} else {
+		led_set(&s); /* default fade */
+	}
 	atomic_set(&state_dirty, 1);
 }
 

@@ -6,5 +6,7 @@
 - **FOTA**: firmware update over the network: SMP upload to slot 1, MCUboot swap, self-confirm.
 - **Relay**: one of the four GPIO outputs driving an SSR input; a switch in Home Assistant.
 - **SMP**: Simple Management Protocol (MCUmgr), here over UDP port 1337.
-- **Transition**: a fade of color and brightness from what is shown to the new state.
+- **Default fade**: the transition used when a command gives none (`app/fade_ms`).
+- **Gamma correction**: maps perceived level to LED duty (gamma 2.2), so equal steps look equal.
+- **Transition**: a fade of color (through HSV) and brightness from what is shown to the new state.
 - **Stored network**: Wi-Fi credentials saved with `wifi cred add`, used for auto-connect.
