@@ -1,7 +1,7 @@
 # zephyr-ha-led
 
-Minimal Zephyr RTOS showcase: an ESP32-C6 drives a WS2812 RGB LED (or strip) and shows up
-in Home Assistant as an RGB light over MQTT. Mostly Zephyr defaults, little own code.
+Minimal Zephyr RTOS showcase: an ESP32-C6 drives a WS2812 RGB LED (or strip) and four
+relay outputs, and shows up in Home Assistant as an RGB light and four switches over MQTT. Mostly Zephyr defaults, little own code.
 
 Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 `esp32c6_devkitc/esp32c6/hpcore` board, Zephyr `v4.5.0-1406-gdecee24b4fb`.
@@ -16,7 +16,8 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
 | Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, availability (LWT) |
 | LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
-| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led` |
+| Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot, HA switches |
+| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
 > **Not for production.** Images are signed with MCUboot's public development key, SMP
@@ -62,6 +63,8 @@ discovery prefix `homeassistant`, max brightness 100 %).
 
 LED test: `led rgb 255 0 0`, `led bri 64`, `led off`.
 
+Relay test: `relay` lists them, `relay 2 on`, `relay 2 off`, `relay 2 toggle`.
+
 ### Maximum brightness
 
 `app/max_bri` (1-100 %) caps the physical LED output, e.g. to limit a strip's current.
@@ -78,6 +81,9 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `zled/<id>/status` | out, retained, LWT | `online` / `offline` |
 | `zled/<id>/state` | out, retained | `{"state":"ON","color_mode":"rgb","brightness":255,"color":{"r":255,"g":0,"b":0}}` |
 | `zled/<id>/set` | in | same JSON, any subset of fields |
+| `homeassistant/switch/zled_<id>_relay<n>/config` | out, retained | HA discovery, n = 1..4 |
+| `zled/<id>/relay/<n>/state` | out, retained | `ON` / `OFF` |
+| `zled/<id>/relay/<n>/set` | in | `ON` / `OFF` |
 
 The device appears in HA automatically (MQTT integration, discovery on).
 
@@ -93,15 +99,34 @@ smpmgr --ip zled-<id>.local image state-write <hash>  # mark for test
 smpmgr --ip zled-<id>.local os reset
 ```
 
-A full upload takes about 15 s. If a chunk times out, run `image upload` again.
+A full upload takes about 15 s. If a chunk times out, run `image upload` again. Uploads
+need a decent Wi-Fi link: at about -88 dBm the AP dropped the device mid-upload (`wifi status`
+shows the RSSI); flash over USB then.
 
 MCUboot swaps to the new image; the app confirms itself on boot. If it never boots far
 enough to confirm, the next reset reverts to the old one.
 
+## Pins (nanoESP32-C6)
+
+| GPIO | Use |
+|---|---|
+| 8 | on-board WS2812 (I2S data) |
+| 18, 19, 20, 21 | Relay 1-4 (SSR inputs, active high, 3.3 V) |
+| 22 | free, kept for an external LED strip |
+| 16, 17 | UART0 console (CH343) |
+
+Relays avoid strapping (4, 5, 8, 9, 15), JTAG (4-7), USB (12, 13), UART0 (16, 17),
+flash (24-30) pins, and the board DTS's SPI2/I2C0 pins (2, 6, 7, 10).
+
+Relays are off at boot and after every reset. Between reset and `relay_init` the pins are
+inputs: add a 10 kΩ pull-down per SSR input so a floating pin never switches a load.
+An SSR's input LED needs a few mA; check that the GPIO (about 20 mA max) can drive it,
+or use a transistor. Mains wiring is at your own risk.
+
 ## Another LED strip
 
 Edit `boards/esp32c6_devkitc_esp32c6_hpcore.overlay`: change `I2S_O_SD_GPIO8` to the
-strip's data pin and `chain-length` to its LED count. Color order is in `color-mapping`.
+strip's data pin (GPIO22 is kept free for it) and `chain-length` to its LED count. Color order is in `color-mapping`.
 
 ## License
 

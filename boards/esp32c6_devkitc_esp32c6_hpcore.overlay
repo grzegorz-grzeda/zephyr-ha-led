@@ -1,15 +1,28 @@
 /*
  * nanoESP32-C6 v1.0: the on-board WS2812 RGB LED on GPIO8, driven by I2S.
- * For an external strip change the pin and chain-length.
+ * For an external strip change the pin and chain-length; GPIO22 is kept
+ * free for it.
+ *
+ * Relays (SSR inputs, active high) on GPIO18-21: no strapping (4, 5, 8, 9,
+ * 15), JTAG (4-7), USB (12, 13), UART0 (16, 17), flash (24-30) pins, and
+ * none used by the board's SPI2/I2C0 (2, 6, 7, 10).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/led/led.h>
 
 / {
 	aliases {
 		led-strip = &led_strip;
+	};
+
+	zephyr,user {
+		relay-gpios = <&gpio0 18 GPIO_ACTIVE_HIGH>,
+			      <&gpio0 19 GPIO_ACTIVE_HIGH>,
+			      <&gpio0 20 GPIO_ACTIVE_HIGH>,
+			      <&gpio0 21 GPIO_ACTIVE_HIGH>;
 	};
 };
 

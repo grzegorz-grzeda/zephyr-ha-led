@@ -24,6 +24,7 @@ int main(void)
 	settings_load();
 
 	led_init();
+	relay_init();
 	wifi_start();
 	mqtt_ha_start();
 	return 0;

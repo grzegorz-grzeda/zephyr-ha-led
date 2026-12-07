@@ -34,10 +34,17 @@ int led_set(const struct led_state *s);
 /* Set and store the output cap (1-100 %), applied at once. */
 int led_set_max_pct(uint8_t pct);
 
+/* Relays (GPIO outputs from zephyr,user relay-gpios), all off at boot. */
+int relay_init(void);
+int relay_count(void);
+bool relay_get(int idx);
+int relay_set(int idx, bool on);
+
 void wifi_start(void);
 
 void mqtt_ha_start(void);
 /* Tell the MQTT side the LED changed locally (shell), so it republishes. */
 void mqtt_ha_state_changed(void);
+void mqtt_ha_relay_changed(int idx);
 
 #endif

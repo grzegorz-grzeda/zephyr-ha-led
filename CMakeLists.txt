@@ -7,6 +7,7 @@ target_sources(app PRIVATE
 	src/main.c
 	src/config.c
 	src/led.c
+	src/relay.c
 	src/wifi.c
 	src/mqtt_ha.c
 )

@@ -3,6 +3,14 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- Four relay outputs on GPIO18-21 (`zephyr,user` `relay-gpios`), off at boot; shell
+  `relay [<n> on|off|toggle]`; Home Assistant switches via MQTT discovery.
+- GPIO22 reserved for an external LED strip.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

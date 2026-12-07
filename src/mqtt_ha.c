@@ -5,7 +5,10 @@
  *   <prefix>/<id>/status   online/offline (retained, LWT)
  *   <prefix>/<id>/state    {"state":"ON","brightness":..,"color":{..}} (retained)
  *   <prefix>/<id>/set      commands from HA, same JSON
- *   <discovery>/light/<id>/config   discovery (retained)
+ *   <prefix>/<id>/relay/<n>/state   ON/OFF (retained), n = 1..4
+ *   <prefix>/<id>/relay/<n>/set     ON/OFF from HA
+ *   <discovery>/light/zled_<id>/config            light discovery (retained)
+ *   <discovery>/switch/zled_<id>_relay<n>/config  switch discovery (retained)
  */
 #include <stdio.h>
 #include <string.h>
@@ -33,12 +36,14 @@ static struct net_sockaddr_storage broker;
 static struct mqtt_utf8 user, pass, will_msg;
 static struct mqtt_topic will_topic;
 
-static char t_status[96], t_state[96], t_set[96], t_config[128];
+static char t_base[64], t_status[96], t_state[96], t_set[96], t_config[128];
+static char t_relay_set[96]; /* <base>/relay/+/set */
 static char payload[768];
 
 static K_SEM_DEFINE(net_up, 0, 1);
 static atomic_t online;
 static atomic_t state_dirty;
+static atomic_t relay_dirty; /* bit per relay */
 static bool connected, closed;
 
 /* ---- JSON command from HA ---- */
@@ -104,6 +109,52 @@ static int publish_discovery(void)
 	return publish(t_config, payload, true);
 }
 
+static int publish_relay(int idx)
+{
+	char topic[112];
+
+	snprintf(topic, sizeof(topic), "%s/relay/%d/state", t_base, idx + 1);
+	return publish(topic, relay_get(idx) ? "ON" : "OFF", true);
+}
+
+static int publish_relay_discovery(int idx)
+{
+	const char *id = app_device_id();
+	char topic[128];
+	int n = idx + 1;
+
+	snprintf(topic, sizeof(topic), "%s/switch/zled_%s_relay%d/config",
+		 app_cfg.discovery_prefix, id, n);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Relay %d\",\"unique_id\":\"zled_%s_relay%d\","
+		 "\"command_topic\":\"%s/relay/%d/set\","
+		 "\"state_topic\":\"%s/relay/%d/state\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 n, id, n, t_base, n, t_base, n, t_status, id);
+	return publish(topic, payload, true);
+}
+
+/* <base>/relay/<n>/set (n = 1..9) → relay index, or -1 */
+static int relay_topic_index(const struct mqtt_utf8 *topic)
+{
+	static const char head[] = "/relay/", tail[] = "/set";
+	size_t base_len = strlen(t_base);
+	const char *t = (const char *)topic->utf8;
+
+	if (topic->size != base_len + strlen(head) + 1 + strlen(tail) ||
+	    memcmp(t, t_base, base_len)) {
+		return -1;
+	}
+	t += base_len;
+	if (memcmp(t, head, strlen(head)) || memcmp(t + strlen(head) + 1, tail, strlen(tail))) {
+		return -1;
+	}
+	int n = t[strlen(head)] - '0';
+
+	return n >= 1 && n <= relay_count() ? n - 1 : -1;
+}
+
 static void handle_command(char *buf, size_t len)
 {
 	struct command cmd = {0};
@@ -137,6 +188,8 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 	bool fits = len < sizeof(buf);
 	bool is_set = p->message.topic.topic.size == strlen(t_set) &&
 		      !memcmp(p->message.topic.topic.utf8, t_set, strlen(t_set));
+	/* Check the topic before reading the payload: both share rx_buf. */
+	int relay = is_set ? -1 : relay_topic_index(&p->message.topic.topic);
 
 	/* Always drain the payload; keep it only if it fits. */
 	for (uint32_t left = len; left > 0;) {
@@ -147,9 +200,18 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		}
 		left -= n;
 	}
-	if (is_set && fits) {
-		buf[len] = '\0';
+	if (!fits) {
+		return;
+	}
+	buf[len] = '\0';
+	if (is_set) {
 		handle_command(buf, len);
+	} else if (relay >= 0) {
+		if (!strcmp(buf, "ON") || !strcmp(buf, "OFF")) {
+			relay_set(relay, buf[1] == 'N');
+		} else {
+			LOG_WRN("relay %d: bad payload", relay + 1);
+		}
 	}
 }
 
@@ -230,13 +292,24 @@ static int connect_broker(void)
 
 static int on_connected(void)
 {
-	struct mqtt_topic sub = {.topic = utf8(t_set), .qos = MQTT_QOS_0_AT_MOST_ONCE};
-	struct mqtt_subscription_list list = {.list = &sub, .list_count = 1, .message_id = 1};
+	struct mqtt_topic subs[] = {
+		{.topic = utf8(t_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_relay_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+	};
+	struct mqtt_subscription_list list = {
+		.list = subs, .list_count = ARRAY_SIZE(subs), .message_id = 1};
 	int rc = mqtt_subscribe(&client, &list);
 
 	rc = rc ?: publish_discovery();
+	for (int i = 0; rc == 0 && i < relay_count(); i++) {
+		rc = publish_relay_discovery(i);
+	}
 	rc = rc ?: publish(t_status, "online", true);
 	rc = rc ?: publish_state();
+	for (int i = 0; rc == 0 && i < relay_count(); i++) {
+		rc = publish_relay(i);
+	}
+	atomic_clear(&relay_dirty);
 	return rc;
 }
 
@@ -266,6 +339,11 @@ static void session(void)
 		if (rc == 0 && ready && atomic_cas(&state_dirty, 1, 0)) {
 			rc = publish_state();
 		}
+		for (int i = 0; rc == 0 && ready && i < relay_count(); i++) {
+			if (atomic_test_and_clear_bit(&relay_dirty, i)) {
+				rc = publish_relay(i);
+			}
+		}
 		if (rc) {
 			LOG_WRN("connection error: %d", rc);
 			break;
@@ -277,9 +355,11 @@ static void mqtt_thread(void)
 {
 	const char *id = app_device_id();
 
-	snprintf(t_status, sizeof(t_status), "%s/%s/status", app_cfg.topic_prefix, id);
-	snprintf(t_state, sizeof(t_state), "%s/%s/state", app_cfg.topic_prefix, id);
-	snprintf(t_set, sizeof(t_set), "%s/%s/set", app_cfg.topic_prefix, id);
+	snprintf(t_base, sizeof(t_base), "%s/%s", app_cfg.topic_prefix, id);
+	snprintf(t_status, sizeof(t_status), "%s/status", t_base);
+	snprintf(t_state, sizeof(t_state), "%s/state", t_base);
+	snprintf(t_set, sizeof(t_set), "%s/set", t_base);
+	snprintf(t_relay_set, sizeof(t_relay_set), "%s/relay/+/set", t_base);
 	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
 		 app_cfg.discovery_prefix, id);
 
@@ -316,6 +396,11 @@ static void l4_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 void mqtt_ha_state_changed(void)
 {
 	atomic_set(&state_dirty, 1);
+}
+
+void mqtt_ha_relay_changed(int idx)
+{
+	atomic_set_bit(&relay_dirty, idx);
 }
 
 void mqtt_ha_start(void)
