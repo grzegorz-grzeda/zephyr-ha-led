@@ -3,6 +3,15 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.4.0] - 2026-12-08
+
+### Added
+
+- Effects rendered on the device: None, Rainbow, Breathe, Chase, Fire, Candle, Strobe,
+  Twinkle; HA effect list via discovery; shell `led fx [name]`.
+- Transitions: HA `transition` (seconds, fractions allowed) fades color and brightness,
+  on and off included; shell `led rgb <r> <g> <b> [ms]`.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

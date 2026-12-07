@@ -54,6 +54,8 @@ struct command {
 	const char *state;
 	int32_t brightness;
 	struct color color;
+	const char *effect;
+	struct json_obj_token transition; /* seconds, may have a fraction */
 };
 static const struct json_obj_descr color_descr[] = {
 	JSON_OBJ_DESCR_PRIM(struct color, r, JSON_TOK_NUMBER),
@@ -64,7 +66,32 @@ static const struct json_obj_descr command_descr[] = {
 	JSON_OBJ_DESCR_PRIM(struct command, state, JSON_TOK_STRING),
 	JSON_OBJ_DESCR_PRIM(struct command, brightness, JSON_TOK_NUMBER),
 	JSON_OBJ_DESCR_OBJECT(struct command, color, color_descr),
+	JSON_OBJ_DESCR_PRIM(struct command, effect, JSON_TOK_STRING),
+	JSON_OBJ_DESCR_PRIM(struct command, transition, JSON_TOK_FLOAT),
 };
+
+/* "1.25" seconds → 1250 ms, without floating point; capped at 1 hour. */
+static uint32_t seconds_to_ms(const struct json_obj_token *tok)
+{
+	uint32_t sec = 0, frac_ms = 0, scale = 100;
+	bool frac = false;
+
+	for (size_t i = 0; i < tok->length; i++) {
+		char c = tok->start[i];
+
+		if (c == '.' && !frac) {
+			frac = true;
+		} else if (c < '0' || c > '9') {
+			break;
+		} else if (!frac) {
+			sec = MIN(sec * 10 + (c - '0'), 3600U);
+		} else {
+			frac_ms += (c - '0') * scale; /* digits past ms add 0 */
+			scale /= 10;
+		}
+	}
+	return sec * 1000 + frac_ms;
+}
 
 static struct mqtt_utf8 utf8(const char *s)
 {
@@ -89,23 +116,32 @@ static int publish_state(void)
 
 	snprintf(payload, sizeof(payload),
 		 "{\"state\":\"%s\",\"color_mode\":\"rgb\",\"brightness\":%u,"
-		 "\"color\":{\"r\":%u,\"g\":%u,\"b\":%u}}",
-		 s.on ? "ON" : "OFF", s.brightness, s.r, s.g, s.b);
+		 "\"color\":{\"r\":%u,\"g\":%u,\"b\":%u},\"effect\":\"%s\"}",
+		 s.on ? "ON" : "OFF", s.brightness, s.r, s.g, s.b, led_effect_name(s.effect));
 	return publish(t_state, payload, true);
 }
 
 static int publish_discovery(void)
 {
 	const char *id = app_device_id();
+	char effects[160] = "";
+
+	for (int i = 0; i < led_effect_count(); i++) {
+		size_t n = strlen(effects);
+
+		snprintf(effects + n, sizeof(effects) - n, "%s\"%s\"", i ? "," : "",
+			 led_effect_name(i));
+	}
 
 	snprintf(payload, sizeof(payload),
 		 "{\"name\":null,\"unique_id\":\"zled_%s\",\"schema\":\"json\","
 		 "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
 		 "\"availability_topic\":\"%s\",\"brightness\":true,"
 		 "\"supported_color_modes\":[\"rgb\"],"
+		 "\"effect\":true,\"effect_list\":[%s],"
 		 "\"device\":{\"identifiers\":[\"zled_%s\"],\"name\":\"zled %s\","
 		 "\"model\":\"nanoESP32-C6\",\"sw_version\":\"%s\"}}",
-		 id, t_set, t_state, t_status, id, id, APP_VERSION_STRING);
+		 id, t_set, t_state, t_status, effects, id, id, APP_VERSION_STRING);
 	return publish(t_config, payload, true);
 }
 
@@ -177,7 +213,16 @@ static void handle_command(char *buf, size_t len)
 		s.g = CLAMP(cmd.color.g, 0, 255);
 		s.b = CLAMP(cmd.color.b, 0, 255);
 	}
-	led_set(&s);
+	if (fields & BIT(3)) {
+		int fx = led_effect_find(cmd.effect);
+
+		if (fx >= 0) {
+			s.effect = (uint8_t)fx;
+		} else {
+			LOG_WRN("unknown effect %s", cmd.effect);
+		}
+	}
+	led_set_fade(&s, (fields & BIT(4)) ? seconds_to_ms(&cmd.transition) : 0);
 	atomic_set(&state_dirty, 1);
 }
 

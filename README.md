@@ -14,7 +14,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
 | Names | DNS from DHCP, `.local` via mDNS resolver; device answers as `zled-<mac>.local` |
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
-| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, availability (LWT) |
+| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, availability (LWT) |
 | LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot, HA switches |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay` |
@@ -61,9 +61,25 @@ kernel reboot cold
 Defaults come from `Kconfig` (`APP_MQTT_HOST=homeassistant.local`, port 1883, prefix `zled`,
 discovery prefix `homeassistant`, max brightness 100 %).
 
-LED test: `led rgb 255 0 0`, `led bri 64`, `led off`.
+LED test: `led rgb 255 0 0`, `led rgb 0 0 255 2000` (2 s fade), `led bri 64`, `led fx rainbow`,
+`led fx none`, `led off`.
 
 Relay test: `relay` lists them, `relay 2 on`, `relay 2 off`, `relay 2 toggle`.
+
+### Effects and transitions
+
+HA shows an Effect list on the light: None, Rainbow, Breathe, Chase, Fire, Candle, Strobe,
+Twinkle. The device renders them itself (about 33 frames/s), so they stay smooth without
+MQTT traffic. Fire and Candle use their own colors; the others use the light's color.
+Chase runs along a strip; on a single LED it blinks. Pick None to stop an effect.
+
+`transition` (seconds, fractions allowed) fades color and brightness, also on/off:
+
+```yaml
+action: light.turn_on
+target: {entity_id: light.zled_404cca57c89c}
+data: {rgb_color: [255, 80, 0], transition: 3}
+```
 
 ### Maximum brightness
 
@@ -79,8 +95,8 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 |---|---|---|
 | `homeassistant/light/zled_<id>/config` | out, retained | HA discovery |
 | `zled/<id>/status` | out, retained, LWT | `online` / `offline` |
-| `zled/<id>/state` | out, retained | `{"state":"ON","color_mode":"rgb","brightness":255,"color":{"r":255,"g":0,"b":0}}` |
-| `zled/<id>/set` | in | same JSON, any subset of fields |
+| `zled/<id>/state` | out, retained | `{"state":"ON","color_mode":"rgb","brightness":255,"color":{"r":255,"g":0,"b":0},"effect":"None"}` |
+| `zled/<id>/set` | in | same JSON, any subset of fields, plus `"transition":1.5` |
 | `homeassistant/switch/zled_<id>_relay<n>/config` | out, retained | HA discovery, n = 1..4 |
 | `zled/<id>/relay/<n>/state` | out, retained | `ON` / `OFF` |
 | `zled/<id>/relay/<n>/set` | in | `ON` / `OFF` |

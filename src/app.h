@@ -26,11 +26,17 @@ struct led_state {
 	bool on;
 	uint8_t brightness;
 	uint8_t r, g, b;
+	uint8_t effect; /* index into the effect list, 0 = None */
 };
 
 int led_init(void);
 struct led_state led_get(void);
 int led_set(const struct led_state *s);
+/* Fade from what is shown now to `s` over `transition_ms` (0 = at once). */
+int led_set_fade(const struct led_state *s, uint32_t transition_ms);
+int led_effect_count(void);
+const char *led_effect_name(int idx);
+int led_effect_find(const char *name); /* index, or -ENOENT */
 /* Set and store the output cap (1-100 %), applied at once. */
 int led_set_max_pct(uint8_t pct);
 
