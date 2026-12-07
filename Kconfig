@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Application"
+
+config APP_MQTT_HOST
+	string "Default MQTT broker host (name, .local name or IPv4)"
+	default "homeassistant.local"
+
+config APP_MQTT_PORT
+	int "Default MQTT broker port"
+	default 1883
+
+config APP_MQTT_TOPIC_PREFIX
+	string "Default topic prefix; the device ID is appended"
+	default "zled"
+
+config APP_HA_DISCOVERY_PREFIX
+	string "Default Home Assistant discovery prefix"
+	default "homeassistant"
+
+endmenu
+
+source "Kconfig.zephyr"

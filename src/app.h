@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef APP_H_
+#define APP_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Runtime configuration, from settings ("app/..."), defaults from Kconfig. */
+struct app_config {
+	char mqtt_host[64];
+	uint16_t mqtt_port;
+	char mqtt_user[32];
+	char mqtt_pass[64];
+	char topic_prefix[32];
+	char discovery_prefix[32];
+};
+
+extern struct app_config app_cfg;
+
+/* Lowercase hex hardware ID, stable per chip. */
+const char *app_device_id(void);
+int app_config_init(void);
+
+struct led_state {
+	bool on;
+	uint8_t brightness;
+	uint8_t r, g, b;
+};
+
+int led_init(void);
+struct led_state led_get(void);
+int led_set(const struct led_state *s);
+
+void wifi_start(void);
+
+void mqtt_ha_start(void);
+/* Tell the MQTT side the LED changed locally (shell), so it republishes. */
+void mqtt_ha_state_changed(void);
+
+#endif

@@ -1,0 +1,328 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * MQTT client + Home Assistant MQTT discovery (JSON schema light).
+ *
+ *   <prefix>/<id>/status   online/offline (retained, LWT)
+ *   <prefix>/<id>/state    {"state":"ON","brightness":..,"color":{..}} (retained)
+ *   <prefix>/<id>/set      commands from HA, same JSON
+ *   <discovery>/light/<id>/config   discovery (retained)
+ */
+#include <stdio.h>
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/data/json.h>
+#include <zephyr/net/conn_mgr_monitor.h>
+#include <zephyr/net/mqtt.h>
+#include <zephyr/net/net_mgmt.h>
+#include <zephyr/net/socket.h>
+#include <zephyr/random/random.h>
+#include <zephyr/app_version.h>
+
+#include "app.h"
+
+LOG_MODULE_REGISTER(mqtt_ha, LOG_LEVEL_INF);
+
+#define RETRY_DELAY K_SECONDS(5)
+#define POLL_MS     1000
+
+static struct mqtt_client client;
+static uint8_t rx_buf[512];
+static uint8_t tx_buf[1024];
+static struct net_sockaddr_storage broker;
+static struct mqtt_utf8 user, pass, will_msg;
+static struct mqtt_topic will_topic;
+
+static char t_status[96], t_state[96], t_set[96], t_config[128];
+static char payload[768];
+
+static K_SEM_DEFINE(net_up, 0, 1);
+static atomic_t online;
+static atomic_t state_dirty;
+static bool connected, closed;
+
+/* ---- JSON command from HA ---- */
+struct color {
+	int32_t r, g, b;
+};
+struct command {
+	const char *state;
+	int32_t brightness;
+	struct color color;
+};
+static const struct json_obj_descr color_descr[] = {
+	JSON_OBJ_DESCR_PRIM(struct color, r, JSON_TOK_NUMBER),
+	JSON_OBJ_DESCR_PRIM(struct color, g, JSON_TOK_NUMBER),
+	JSON_OBJ_DESCR_PRIM(struct color, b, JSON_TOK_NUMBER),
+};
+static const struct json_obj_descr command_descr[] = {
+	JSON_OBJ_DESCR_PRIM(struct command, state, JSON_TOK_STRING),
+	JSON_OBJ_DESCR_PRIM(struct command, brightness, JSON_TOK_NUMBER),
+	JSON_OBJ_DESCR_OBJECT(struct command, color, color_descr),
+};
+
+static struct mqtt_utf8 utf8(const char *s)
+{
+	return (struct mqtt_utf8){.utf8 = (const uint8_t *)s, .size = strlen(s)};
+}
+
+static int publish(const char *topic, const char *msg, bool retain)
+{
+	struct mqtt_publish_param p = {
+		.message.topic = {.topic = utf8(topic), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		.message.payload = {.data = (uint8_t *)msg, .len = strlen(msg)},
+		.message_id = sys_rand16_get(),
+		.retain_flag = retain,
+	};
+
+	return mqtt_publish(&client, &p);
+}
+
+static int publish_state(void)
+{
+	struct led_state s = led_get();
+
+	snprintf(payload, sizeof(payload),
+		 "{\"state\":\"%s\",\"color_mode\":\"rgb\",\"brightness\":%u,"
+		 "\"color\":{\"r\":%u,\"g\":%u,\"b\":%u}}",
+		 s.on ? "ON" : "OFF", s.brightness, s.r, s.g, s.b);
+	return publish(t_state, payload, true);
+}
+
+static int publish_discovery(void)
+{
+	const char *id = app_device_id();
+
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":null,\"unique_id\":\"zled_%s\",\"schema\":\"json\","
+		 "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
+		 "\"availability_topic\":\"%s\",\"brightness\":true,"
+		 "\"supported_color_modes\":[\"rgb\"],"
+		 "\"device\":{\"identifiers\":[\"zled_%s\"],\"name\":\"zled %s\","
+		 "\"model\":\"nanoESP32-C6\",\"sw_version\":\"%s\"}}",
+		 id, t_set, t_state, t_status, id, id, APP_VERSION_STRING);
+	return publish(t_config, payload, true);
+}
+
+static void handle_command(char *buf, size_t len)
+{
+	struct command cmd = {0};
+	int fields = json_obj_parse(buf, len, command_descr, ARRAY_SIZE(command_descr), &cmd);
+
+	if (fields < 0) {
+		LOG_WRN("bad command JSON: %d", fields);
+		return;
+	}
+	struct led_state s = led_get();
+
+	if (fields & BIT(0)) {
+		s.on = !strcmp(cmd.state, "ON");
+	}
+	if (fields & BIT(1)) {
+		s.brightness = CLAMP(cmd.brightness, 0, 255);
+	}
+	if (fields & BIT(2)) {
+		s.r = CLAMP(cmd.color.r, 0, 255);
+		s.g = CLAMP(cmd.color.g, 0, 255);
+		s.b = CLAMP(cmd.color.b, 0, 255);
+	}
+	led_set(&s);
+	atomic_set(&state_dirty, 1);
+}
+
+static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p)
+{
+	static char buf[256];
+	uint32_t len = p->message.payload.len;
+	bool fits = len < sizeof(buf);
+	bool is_set = p->message.topic.topic.size == strlen(t_set) &&
+		      !memcmp(p->message.topic.topic.utf8, t_set, strlen(t_set));
+
+	/* Always drain the payload; keep it only if it fits. */
+	for (uint32_t left = len; left > 0;) {
+		uint32_t n = MIN(left, sizeof(buf) - 1);
+
+		if (mqtt_readall_publish_payload(c, (uint8_t *)buf, n)) {
+			return;
+		}
+		left -= n;
+	}
+	if (is_set && fits) {
+		buf[len] = '\0';
+		handle_command(buf, len);
+	}
+}
+
+static void mqtt_evt(struct mqtt_client *c, const struct mqtt_evt *evt)
+{
+	switch (evt->type) {
+	case MQTT_EVT_CONNACK:
+		if (evt->result == 0) {
+			connected = true;
+		} else {
+			LOG_WRN("broker refused: %d", evt->result);
+			closed = true;
+		}
+		break;
+	case MQTT_EVT_DISCONNECT:
+		closed = true;
+		break;
+	case MQTT_EVT_PUBLISH:
+		on_publish(c, &evt->param.publish);
+		break;
+	default:
+		break;
+	}
+}
+
+static int resolve(void)
+{
+	struct zsock_addrinfo hints = {.ai_family = NET_AF_INET, .ai_socktype = NET_SOCK_STREAM};
+	struct zsock_addrinfo *res;
+	char port[6];
+
+	snprintf(port, sizeof(port), "%u", app_cfg.mqtt_port);
+	int rc = zsock_getaddrinfo(app_cfg.mqtt_host, port, &hints, &res);
+
+	if (rc) {
+		LOG_WRN("can't resolve %s: %d", app_cfg.mqtt_host, rc);
+		return -EHOSTUNREACH;
+	}
+	memcpy(&broker, res->ai_addr, MIN(res->ai_addrlen, sizeof(broker)));
+	zsock_freeaddrinfo(res);
+	return 0;
+}
+
+static int connect_broker(void)
+{
+	static char client_id[32];
+
+	snprintf(client_id, sizeof(client_id), "zled-%s", app_device_id());
+	mqtt_client_init(&client);
+	client.broker = &broker;
+	client.evt_cb = mqtt_evt;
+	client.client_id = utf8(client_id);
+	client.protocol_version = MQTT_VERSION_3_1_1;
+	client.transport.type = MQTT_TRANSPORT_NON_SECURE;
+	client.rx_buf = rx_buf;
+	client.rx_buf_size = sizeof(rx_buf);
+	client.tx_buf = tx_buf;
+	client.tx_buf_size = sizeof(tx_buf);
+	client.clean_session = 1;
+	if (app_cfg.mqtt_user[0]) {
+		user = utf8(app_cfg.mqtt_user);
+		client.user_name = &user;
+	}
+	if (app_cfg.mqtt_pass[0]) {
+		pass = utf8(app_cfg.mqtt_pass);
+		client.password = &pass;
+	}
+	will_topic = (struct mqtt_topic){.topic = utf8(t_status), .qos = MQTT_QOS_0_AT_MOST_ONCE};
+	will_msg = utf8("offline");
+	client.will_topic = &will_topic;
+	client.will_message = &will_msg;
+	client.will_retain = 1;
+
+	connected = false;
+	closed = false;
+	return mqtt_connect(&client);
+}
+
+static int on_connected(void)
+{
+	struct mqtt_topic sub = {.topic = utf8(t_set), .qos = MQTT_QOS_0_AT_MOST_ONCE};
+	struct mqtt_subscription_list list = {.list = &sub, .list_count = 1, .message_id = 1};
+	int rc = mqtt_subscribe(&client, &list);
+
+	rc = rc ?: publish_discovery();
+	rc = rc ?: publish(t_status, "online", true);
+	rc = rc ?: publish_state();
+	return rc;
+}
+
+static void session(void)
+{
+	struct zsock_pollfd fd = {.events = ZSOCK_POLLIN};
+	bool ready = false;
+
+	while (!closed && atomic_get(&online)) {
+		fd.fd = client.transport.tcp.sock;
+		int ka = mqtt_keepalive_time_left(&client);
+		int n = zsock_poll(&fd, 1, ka >= 0 ? MIN(POLL_MS, ka) : POLL_MS);
+		int rc = 0;
+
+		if (n > 0) {
+			rc = mqtt_input(&client);
+		}
+		if (rc == 0 && !closed) {
+			rc = mqtt_live(&client);
+			rc = rc == -EAGAIN ? 0 : rc;
+		}
+		if (rc == 0 && connected && !ready) {
+			LOG_INF("connected to %s:%u", app_cfg.mqtt_host, app_cfg.mqtt_port);
+			rc = on_connected();
+			ready = true;
+		}
+		if (rc == 0 && ready && atomic_cas(&state_dirty, 1, 0)) {
+			rc = publish_state();
+		}
+		if (rc) {
+			LOG_WRN("connection error: %d", rc);
+			break;
+		}
+	}
+}
+
+static void mqtt_thread(void)
+{
+	const char *id = app_device_id();
+
+	snprintf(t_status, sizeof(t_status), "%s/%s/status", app_cfg.topic_prefix, id);
+	snprintf(t_state, sizeof(t_state), "%s/%s/state", app_cfg.topic_prefix, id);
+	snprintf(t_set, sizeof(t_set), "%s/%s/set", app_cfg.topic_prefix, id);
+	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
+		 app_cfg.discovery_prefix, id);
+
+	for (;;) {
+		if (!atomic_get(&online)) {
+			k_sem_take(&net_up, K_FOREVER);
+			continue;
+		}
+		if (resolve() == 0 && connect_broker() == 0) {
+			session();
+			mqtt_abort(&client);
+			LOG_INF("disconnected");
+		}
+		k_sleep(RETRY_DELAY);
+	}
+}
+
+K_THREAD_DEFINE(mqtt_tid, 4096, mqtt_thread, NULL, NULL, NULL, 7, 0, SYS_FOREVER_MS);
+
+static struct net_mgmt_event_callback l4_cb;
+
+static void l4_event(struct net_mgmt_event_callback *cb, uint64_t event, struct net_if *iface)
+{
+	if (event == NET_EVENT_L4_CONNECTED) {
+		LOG_INF("network up");
+		atomic_set(&online, 1);
+		k_sem_give(&net_up);
+	} else if (event == NET_EVENT_L4_DISCONNECTED) {
+		LOG_INF("network down");
+		atomic_set(&online, 0);
+	}
+}
+
+void mqtt_ha_state_changed(void)
+{
+	atomic_set(&state_dirty, 1);
+}
+
+void mqtt_ha_start(void)
+{
+	net_mgmt_init_event_callback(&l4_cb, l4_event,
+				     NET_EVENT_L4_CONNECTED | NET_EVENT_L4_DISCONNECTED);
+	net_mgmt_add_event_callback(&l4_cb);
+	conn_mgr_mon_resend_status();
+	k_thread_start(mqtt_tid);
+}

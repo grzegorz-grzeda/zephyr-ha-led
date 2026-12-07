@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/drivers/hwinfo.h>
+#include <zephyr/settings/settings.h>
+
+#include "app.h"
+
+struct app_config app_cfg = {
+	.mqtt_host = CONFIG_APP_MQTT_HOST,
+	.mqtt_port = CONFIG_APP_MQTT_PORT,
+	.topic_prefix = CONFIG_APP_MQTT_TOPIC_PREFIX,
+	.discovery_prefix = CONFIG_APP_HA_DISCOVERY_PREFIX,
+};
+
+static char device_id[2 * 8 + 1];
+
+const char *app_device_id(void)
+{
+	return device_id;
+}
+
+/* Values are strings, written with `settings write string app/<key> <value>`. */
+static int read_str(size_t len, settings_read_cb read_cb, void *cb_arg, char *dst, size_t size)
+{
+	if (len >= size) {
+		return -ENOMEM;
+	}
+	int rc = read_cb(cb_arg, dst, len);
+
+	if (rc < 0) {
+		return rc;
+	}
+	dst[rc] = '\0';
+	/* `settings write string` stores the terminating NUL too. */
+	return 0;
+}
+
+static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	char port[8];
+
+	if (!strcmp(key, "host")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_host, sizeof(app_cfg.mqtt_host));
+	} else if (!strcmp(key, "port")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			app_cfg.mqtt_port = (uint16_t)strtoul(port, NULL, 10);
+		}
+		return rc;
+	} else if (!strcmp(key, "user")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_user, sizeof(app_cfg.mqtt_user));
+	} else if (!strcmp(key, "pass")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_pass, sizeof(app_cfg.mqtt_pass));
+	} else if (!strcmp(key, "prefix")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.topic_prefix,
+				sizeof(app_cfg.topic_prefix));
+	} else if (!strcmp(key, "discovery")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.discovery_prefix,
+				sizeof(app_cfg.discovery_prefix));
+	}
+	return -ENOENT;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(app, "app", NULL, app_set, NULL, NULL);
+
+int app_config_init(void)
+{
+	uint8_t id[8];
+	ssize_t n = hwinfo_get_device_id(id, sizeof(id));
+
+	for (ssize_t i = 0; i < n; i++) {
+		snprintf(&device_id[2 * i], 3, "%02x", id[i]);
+	}
+	return n > 0 ? 0 : -EIO;
+}
