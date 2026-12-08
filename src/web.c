@@ -282,6 +282,8 @@ static void render_form(const char *msg)
 	out("<div class=c><h2>Light</h2>");
 	out_num("Maximum output (%)", "max_bri", app_cfg.led_max_pct, 1, 100,
 		"Caps the LEDs; Home Assistant still shows 0-100 %.");
+	out_num("Number of LEDs", "led_count", app_cfg.led_count, 1, LED_COUNT_MAX,
+		"1 = the LED on the board. A strip on GPIO22: its length.");
 	out_num("Default fade (ms)", "fade_ms", app_cfg.led_fade_ms, 0, 60000,
 		"When a command gives no transition.");
 	out_policy("At power-on", "led_boot", app_cfg.led_boot);
@@ -440,6 +442,7 @@ static const char *validate(void)
 	      "Discovery prefix");
 	CHECK(num_ok(field("max_bri"), 1, 100) ? NULL : "1-100", "Maximum output");
 	CHECK(num_ok(field("fade_ms"), 0, 60000) ? NULL : "0-60000", "Default fade");
+	CHECK(num_ok(field("led_count"), 1, LED_COUNT_MAX) ? NULL : "1-300", "Number of LEDs");
 	CHECK(field("led_boot") && boot_policy_parse(field("led_boot")) >= 0 ? NULL : "invalid",
 	      "Light at power-on");
 	for (int i = 0; i < relay_count(); i++) {
@@ -482,7 +485,7 @@ static int save_wifi(void)
 static int save_all(void)
 {
 	static const char *const plain[] = {"host", "port", "user", "prefix", "discovery",
-					    "max_bri", "fade_ms", "led_boot", "fw_url"};
+					    "max_bri", "fade_ms", "led_count", "led_boot", "fw_url"};
 	int rc = save_wifi();
 
 	for (size_t i = 0; i < ARRAY_SIZE(plain) && !rc; i++) {

@@ -21,3 +21,4 @@
 - **Setup mode**: open access point `zled-<id>` with DHCP and a catch-all DNS, so the configuration page opens as a captive portal; entered when no Wi-Fi network is stored.
 - **Configuration page**: the device's web page (port 80) with every setting; open on the setup AP, behind the admin password on the home network.
 - **Admin password**: the configuration page's password (`app/admin`, user `admin`, HTTP Basic); the page is off until it is set.
+- **LED count**: how many LEDs of the strip on GPIO22 are in use (`app/led_count`); 1 = only the board's own LED.

@@ -6,6 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Longest strip the firmware drives (devicetree chain-length). */
+#define LED_COUNT_MAX 300
+
 /* Runtime configuration, from settings ("app/..."), defaults from Kconfig. */
 struct app_config {
 	char mqtt_host[64];
@@ -15,6 +18,7 @@ struct app_config {
 	char topic_prefix[32];
 	char discovery_prefix[32];
 	uint8_t led_max_pct; /* 1-100, caps the physical output */
+	uint16_t led_count;  /* LEDs in use, 1..LED_COUNT_MAX */
 	uint16_t led_fade_ms; /* fade when a command gives no transition */
 	uint8_t led_boot;     /* boot policy, enum boot_policy */
 	uint8_t relay_boot[8];
@@ -72,6 +76,8 @@ const char *led_effect_name(int idx);
 int led_effect_find(const char *name); /* index, or -ENOENT */
 /* Set and store the output cap (1-100 %), applied at once. */
 int led_set_max_pct(uint8_t pct);
+/* Set and store the number of LEDs (1..LED_COUNT_MAX), applied at once. */
+int led_set_count(uint16_t n);
 /* Set and store the default fade (0-60000 ms). */
 int led_set_default_fade(uint16_t ms);
 

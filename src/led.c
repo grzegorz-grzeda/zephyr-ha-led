@@ -31,6 +31,10 @@ LOG_MODULE_REGISTER(led, LOG_LEVEL_INF);
 #define STRIP_LEN  DT_PROP(STRIP_NODE, chain_length)
 #define TICK_MS    30
 
+/* The driver always sends chain-length pixels; those past app/led_count stay dark. */
+BUILD_ASSERT(STRIP_LEN == LED_COUNT_MAX, "chain-length must match LED_COUNT_MAX");
+#define N ((size_t)app_cfg.led_count)
+
 enum {
 	FX_NONE,
 	FX_RAINBOW,
@@ -216,7 +220,7 @@ static void effect_pixel(size_t i, uint32_t t, const struct shown *base, struct 
 
 	switch (state.effect) {
 	case FX_RAINBOW: /* hue wheel, one turn every ~4 s, spread along the strip */
-		*c = hue((uint8_t)(t / 16 + i * 256 / STRIP_LEN));
+		*c = hue((uint8_t)(t / 16 + i * 256 / N));
 		break;
 	case FX_BREATHE: { /* 4 s period, eased so it lingers when dim */
 		uint32_t ph = t % 4000;
@@ -226,9 +230,9 @@ static void effect_pixel(size_t i, uint32_t t, const struct shown *base, struct 
 		break;
 	}
 	case FX_CHASE: { /* a dot with a tail runs along the strip; blinks on one LED */
-		uint32_t d = (t / 60 + STRIP_LEN - i) % STRIP_LEN;
+		uint32_t d = (t / 60 + N - i) % N;
 
-		if (STRIP_LEN == 1) {
+		if (N == 1) {
 			*level = (t / 250) % 2 ? 255 : 30;
 		} else {
 			*level = d < 4 ? (uint8_t)(255 >> (2 * d)) : 0;
@@ -282,6 +286,10 @@ static bool render(int64_t now)
 		struct led_rgb c;
 		uint8_t level;
 
+		if (i >= N) {
+			pixels[i] = (struct led_rgb){0};
+			continue;
+		}
 		effect_pixel(i, t, &s, &c, &level);
 		pixels[i] = (struct led_rgb){
 			.r = out(c.r, level, s.bri),
@@ -374,6 +382,20 @@ int led_set_default_fade(uint16_t ms)
 	snprintf(val, sizeof(val), "%u", app_cfg.led_fade_ms);
 	/* Stored like `settings write string`: the characters, no NUL. */
 	return settings_save_one("app/fade_ms", val, strlen(val));
+}
+
+int led_set_count(uint16_t n)
+{
+	char val[6];
+
+	n = CLAMP(n, 1, LED_COUNT_MAX);
+	snprintf(val, sizeof(val), "%u", n);
+	k_mutex_lock(&lock, K_FOREVER);
+	app_cfg.led_count = n;
+	k_mutex_unlock(&lock);
+	k_work_reschedule(&tick, K_NO_WAIT);
+	/* Stored like `settings write string`: the characters, no NUL. */
+	return settings_save_one("app/led_count", val, strlen(val));
 }
 
 int led_effect_count(void)
@@ -486,6 +508,26 @@ static int cmd_max(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_count(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc == 2) {
+		unsigned long n = strtoul(argv[1], NULL, 0);
+
+		if (n < 1 || n > LED_COUNT_MAX) {
+			shell_error(sh, "1-%d", LED_COUNT_MAX);
+			return -EINVAL;
+		}
+		int rc = led_set_count((uint16_t)n);
+
+		if (rc) {
+			shell_error(sh, "failed: %d", rc);
+			return rc;
+		}
+	}
+	shell_print(sh, "%u LEDs", app_cfg.led_count);
+	return 0;
+}
+
 static int cmd_fade(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc == 2) {
@@ -527,6 +569,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD_ARG(bri, NULL, "Set brightness: bri <0-255>", cmd_bri, 2, 0),
 	SHELL_CMD_ARG(fx, NULL, "Effects: fx [name]", cmd_fx, 1, 1),
 	SHELL_CMD_ARG(max, NULL, "Output cap, stored: max [1-100]", cmd_max, 1, 1),
+	SHELL_CMD_ARG(count, NULL, "Number of LEDs, stored: count [1-300]", cmd_count, 1, 1),
 	SHELL_CMD_ARG(fade, NULL, "Default fade, stored: fade [0-60000 ms]", cmd_fade, 1, 1),
 	SHELL_CMD_ARG(boot, NULL, "State at power-on, stored: boot [off|on|last]", cmd_boot, 1, 1),
 	SHELL_SUBCMD_SET_END);

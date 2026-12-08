@@ -22,7 +22,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Timers | Auto-off per relay (stored, HA number), one-shot `relay <n> on <s>` in the shell |
 | Health | Task watchdog (system work queue, MQTT thread) on the hardware one; a new image is confirmed only after it reaches the broker |
 | Updates | HA update entity: installed version vs. the latest GitHub release, **Install** downloads it over HTTP from HA; HA Restart button |
-| LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
+| LED | `led_strip` API, WS2812 over I2S; one build for the board's LED (GPIO8) and a strip on GPIO22 (up to 300 LEDs), length set at runtime |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
 | CI/CD | GitHub Actions: build on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag`, `fota`, `web` |
@@ -117,6 +117,7 @@ settings write string app/prefix zled
 settings write string app/discovery homeassistant
 settings write string app/max_bri 100
 settings write string app/fade_ms 500
+settings write string app/led_count 1        # LEDs on GPIO22, 1 = board LED only
 settings write string app/led_boot last      # off | on | last
 settings write string app/relay1_boot off    # per relay, 1..4
 settings write string app/relay1_auto 0      # auto-off seconds, 0 = never
@@ -126,7 +127,7 @@ kernel reboot cold
 Defaults come from `Kconfig` (`APP_MQTT_HOST=homeassistant.local`, port 1883, prefix `zled`,
 discovery prefix `homeassistant`, max brightness 100 %, default fade 500 ms).
 
-LED test: `led rgb 255 0 0`, `led rgb 0 0 255 2000` (2 s fade), `led bri 64`, `led fx rainbow`,
+LED test: `led count 60`, `led rgb 255 0 0`, `led rgb 0 0 255 2000` (2 s fade), `led bri 64`, `led fx rainbow`,
 `led fx none`, `led off`.
 
 Relay test: `relay` lists them, `relay 2 on`, `relay 2 off`, `relay 2 toggle`.
@@ -332,10 +333,10 @@ reboots and MCUboot goes back to the old one. The old image keeps the saved sett
 
 | GPIO | Use |
 |---|---|
-| 8 | on-board WS2812 (I2S data) |
+| 8 | on-board WS2812 (I2S data, same signal as GPIO22) |
 | 9 | BOOT button (strapping pin, input after boot) |
 | 18, 19, 20, 21 | Relay 1-4 (SSR inputs, active high, 3.3 V) |
-| 22 | free, kept for an external LED strip |
+| 22 | WS2812 strip data (pin "22"); strip 5 V and GND to the board's 5V and GND or its own supply |
 | 16, 17 | UART0 console (CH343) |
 
 Relays avoid strapping (4, 5, 8, 9, 15), JTAG (4-7), USB (12, 13), UART0 (16, 17),
@@ -346,10 +347,24 @@ inputs: add a 10 kΩ pull-down per SSR input so a floating pin never switches a 
 An SSR's input LED needs a few mA; check that the GPIO (about 20 mA max) can drive it,
 or use a transistor. Mains wiring is at your own risk.
 
-## Another LED strip
+## LED strip
 
-Edit `boards/esp32c6_devkitc_esp32c6_hpcore.overlay`: change `I2S_O_SD_GPIO8` to the
-strip's data pin (GPIO22 is kept free for it) and `chain-length` to its LED count. Color order is in `color-mapping`.
+Every build sends the WS2812 data to both the board's LED (GPIO8) and pin 22, so the
+same firmware runs a board with or without a strip. Wire the strip's data to pin **22**,
+5 V and GND to the board's 5V and GND, then set its length:
+
+- page: Light tab, **Number of LEDs**, or
+- shell: `led count 60` (stored, applied at once; `led count 1` = the board's LED only).
+
+The board's LED shows the strip's first pixel. Effects spread over the set length; pixels
+past it stay dark. Up to 300 LEDs (`chain-length` in
+`boards/esp32c6_devkitc_esp32c6_hpcore.overlay`, `LED_COUNT_MAX` in `src/app.h`); color
+order is in `color-mapping` (GRB for WS2812B).
+
+Power: a WS2812B draws up to 60 mA at full white, 60 LEDs about 3.6 A, far more than
+USB gives. Cap the output (**Maximum output**, `led max 20`) or feed the strip from its
+own 5 V supply with the grounds joined. Do not wire a strip to pin 9: it is the BOOT
+button and a strapping pin.
 
 ## License
 

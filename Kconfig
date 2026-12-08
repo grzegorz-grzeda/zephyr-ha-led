@@ -26,6 +26,15 @@ config APP_LED_MAX_BRIGHTNESS_PCT
 	  Caps the physical output; Home Assistant still sees 0-255.
 	  Runtime: settings key app/max_bri or shell `led max <pct>`.
 
+config APP_LED_COUNT
+	int "Default number of LEDs"
+	range 1 300
+	default 1
+	help
+	  1 = the board's own LED. With a strip on GPIO22 set its length.
+	  Runtime: settings key app/led_count, shell `led count <n>` or the
+	  configuration page.
+
 config APP_LED_TRANSITION_MS
 	int "Default LED transition in ms"
 	range 0 60000

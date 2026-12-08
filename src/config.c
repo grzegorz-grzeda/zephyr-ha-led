@@ -15,6 +15,7 @@ struct app_config app_cfg = {
 	.discovery_prefix = CONFIG_APP_HA_DISCOVERY_PREFIX,
 	.led_max_pct = CONFIG_APP_LED_MAX_BRIGHTNESS_PCT,
 	.led_fade_ms = CONFIG_APP_LED_TRANSITION_MS,
+	.led_count = CONFIG_APP_LED_COUNT,
 	.led_boot = BOOT_LAST,
 	.fw_url = CONFIG_APP_FW_URL,
 	/* relay_boot: all BOOT_OFF (0), never switch mains loads on by surprise */
@@ -61,6 +62,13 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 
 		if (rc == 0) {
 			app_cfg.led_max_pct = CLAMP(strtoul(port, NULL, 10), 1, 100);
+		}
+		return rc;
+	} else if (!strcmp(key, "led_count")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			app_cfg.led_count = CLAMP(strtoul(port, NULL, 10), 1, LED_COUNT_MAX);
 		}
 		return rc;
 	} else if (!strcmp(key, "fade_ms")) {

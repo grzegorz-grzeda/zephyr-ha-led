@@ -3,6 +3,16 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.12.0] - 2026-12-08
+
+### Added
+
+- LED strip on GPIO22 (pin "22"): the WS2812 data goes to both the board's LED (GPIO8) and
+  GPIO22, one build for boards with and without a strip.
+- Number of LEDs as a setting (`app/led_count`, 1-300, default 1): shell `led count <n>`,
+  configuration page (Light tab); applied at once, effects spread over it, pixels past it
+  stay dark.
+
 ## [0.11.1] - 2026-12-08
 
 ### Security

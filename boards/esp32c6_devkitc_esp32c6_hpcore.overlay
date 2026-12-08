@@ -1,7 +1,9 @@
 /*
- * nanoESP32-C6 v1.0: the on-board WS2812 RGB LED on GPIO8, driven by I2S.
- * For an external strip change the pin and chain-length; GPIO22 is kept
- * free for it.
+ * nanoESP32-C6 v1.0: WS2812 data from I2S goes, through the GPIO matrix, to
+ * both the on-board LED (GPIO8) and the strip connector pin GPIO22 (pin "22"):
+ * one build for boards with and without a strip. The board's LED shows the
+ * strip's first pixel. chain-length is the longest strip; the number in use is
+ * the runtime setting app/led_count (1 = the board's LED only).
  *
  * Relays (SSR inputs, active high) on GPIO18-21: no strapping (4, 5, 8, 9,
  * 15), JTAG (4-7), USB (12, 13), UART0 (16, 17), flash (24-30) pins, and
@@ -28,7 +30,7 @@
 
 &i2s_default {
 	group1 {
-		pinmux = <I2S_O_SD_GPIO8>;
+		pinmux = <I2S_O_SD_GPIO8>, <I2S_O_SD_GPIO22>;
 	};
 };
 
@@ -40,7 +42,7 @@
 	led_strip: ws2812@0 {
 		compatible = "worldsemi,ws2812-i2s";
 		reg = <0>;
-		chain-length = <1>;
+		chain-length = <300>; /* LED_COUNT_MAX */
 		color-mapping = <LED_COLOR_ID_GREEN
 				 LED_COLOR_ID_RED
 				 LED_COLOR_ID_BLUE>;
