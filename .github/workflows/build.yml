@@ -1,0 +1,103 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BOARD: esp32c6_devkitc/esp32c6/hpcore
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zephyr-ha-led
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Zephyr workspace and SDK
+        uses: zephyrproject-rtos/action-zephyr-setup@v1.0.16
+        with:
+          app-path: zephyr-ha-led
+          toolchains: riscv64-zephyr-elf
+
+      - name: Espressif binary blobs (Wi-Fi)
+        run: west blobs fetch hal_espressif
+
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}END{print a"."b"."c}' zephyr-ha-led/VERSION)
+          echo "VERSION file: $v, tag: ${GITHUB_REF_NAME}"
+          test "v$v" = "${GITHUB_REF_NAME}"
+
+      - name: Build (sysbuild: MCUboot + app)
+        run: west build -b "$BOARD" --sysbuild zephyr-ha-led -d build
+
+      - name: SBOM (SPDX)
+        run: |
+          # The app's image dir exists only after the sysbuild configure:
+          # init the CMake file API there, re-run CMake, then walk the build.
+          west spdx --init -d build/zephyr-ha-led
+          cmake build/zephyr-ha-led
+          west spdx -d build/zephyr-ha-led -s build/spdx
+
+      - name: Collect artifacts
+        run: |
+          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}END{print a"."b"."c}' zephyr-ha-led/VERSION)
+          mkdir dist
+          cp build/zephyr-ha-led/zephyr/zephyr.signed.bin "dist/zephyr-ha-led-v$v.signed.bin"
+          cp build/mcuboot/zephyr/zephyr.bin "dist/mcuboot-v$v.bin"
+          tar czf "dist/sbom-v$v.spdx.tar.gz" -C build/spdx .
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: dist
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+          test -s notes.md
+          cat >> notes.md <<'NOTES'
+
+          ### Files
+
+          - `zephyr-ha-led-v*.signed.bin`: the app, for FOTA (Home Assistant **Install**, or SMP).
+          - `mcuboot-v*.bin`: the bootloader, for USB flashing at offset 0x0.
+          - `sbom-v*.spdx.tar.gz`: SBOM (SPDX 2.x) of the build.
+
+          Signed with MCUboot's **development key**: not for production.
+          NOTES
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
