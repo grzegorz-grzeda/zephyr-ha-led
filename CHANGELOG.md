@@ -3,6 +3,25 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.7.0] - 2026-12-08
+
+### Added
+
+- BOOT button (GPIO9): short press toggles the light, 10 s hold erases the settings
+  partition (factory reset) and reboots.
+- Relay auto-off per relay (`app/relay<n>_auto`, shell `relay auto`, HA number entity) and
+  one-shot `relay <n> on <seconds>` in the shell.
+- Task watchdog on the system work queue and the MQTT thread, backed by the hardware
+  watchdog; the starving task shows up in "Last reset" (`watchdog: <task>`). `diag hang` tests it.
+- HA update entity (installed version vs. retained `zled/latest`, published by an HA
+  automation from GitHub releases) and HA Restart button.
+- Shell `diag`: the diagnostics JSON.
+
+### Changed
+
+- A new image is confirmed once it reaches the MQTT broker, not at boot; without that within
+  5 minutes it reboots and MCUboot reverts to the previous image.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

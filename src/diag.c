@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Diagnostics for Home Assistant: Wi-Fi link, address, uptime, reset cause. */
 #include <stdio.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_ip.h>
 #include <zephyr/net/net_mgmt.h>
 #include <zephyr/net/wifi_mgmt.h>
+#include <zephyr/shell/shell.h>
 
 #include "app.h"
 
@@ -36,9 +38,17 @@ void diag_init(void)
 {
 	uint32_t cause;
 
+	static char wdt[32];
+	const char *task = health_wdt_task();
+
 	if (hwinfo_get_reset_cause(&cause) == 0) {
 		reset_cause = cause_name(cause);
 		hwinfo_clear_reset_cause();
+	}
+	if (task) {
+		/* Our task watchdog reboots in software; name the starving task. */
+		snprintf(wdt, sizeof(wdt), "watchdog: %s", task);
+		reset_cause = wdt;
 	}
 }
 
@@ -67,3 +77,29 @@ int diag_json(char *buf, size_t size)
 			st.rssi, st.ssid, st.channel, ip, (uint32_t)(k_uptime_get() / 1000),
 			reset_cause);
 }
+
+static void hang_handler(struct k_work *work)
+{
+	for (;;) {
+		k_busy_wait(USEC_PER_SEC);
+	}
+}
+static K_WORK_DEFINE(hang_work, hang_handler);
+
+static int cmd_diag(const struct shell *sh, size_t argc, char **argv)
+{
+	char buf[192];
+
+	if (argc == 2 && !strcmp(argv[1], "hang")) {
+		shell_warn(sh, "blocking the system work queue; the watchdog reboots in ~10 s");
+		k_work_submit(&hang_work);
+		return 0;
+	}
+	diag_json(buf, sizeof(buf));
+	shell_print(sh, "%s", buf);
+	return 0;
+}
+
+SHELL_CMD_ARG_REGISTER(diag, NULL,
+		       "Diagnostics as published to HA; `diag hang` tests the watchdog",
+		       cmd_diag, 1, 1);

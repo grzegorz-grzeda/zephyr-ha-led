@@ -7,14 +7,23 @@
  *   <prefix>/<id>/set      commands from HA, same JSON
  *   <prefix>/<id>/relay/<n>/state   ON/OFF (retained), n = 1..4
  *   <prefix>/<id>/relay/<n>/set     ON/OFF from HA
+ *   <prefix>/<id>/relay/<n>/auto    auto-off seconds, 0 = never (retained)
+ *   <prefix>/<id>/relay/<n>/auto/set  new auto-off from HA
+ *   <prefix>/<id>/version  installed firmware version (retained)
+ *   <prefix>/latest        latest released version, published by HA (retained)
+ *   <prefix>/<id>/restart  PRESS from HA: reboot
  *   <discovery>/light/zled_<id>/config            light discovery (retained)
  *   <prefix>/<id>/diag     {"rssi":..,"ssid":..,"ip":..,"uptime":..,"reset":..},
  *                          on connect and every minute
  *   <discovery>/light/zled_<id>/config            light discovery (retained)
  *   <discovery>/switch/zled_<id>_relay<n>/config  switch discovery (retained)
  *   <discovery>/sensor/zled_<id>_<key>/config     diagnostic sensors (retained)
+ *   <discovery>/number/zled_<id>_relay<n>_auto/config  auto-off (retained)
+ *   <discovery>/update/zled_<id>/config           firmware version (retained)
+ *   <discovery>/button/zled_<id>_restart/config   restart (retained)
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -24,7 +33,9 @@
 #include <zephyr/net/net_mgmt.h>
 #include <zephyr/net/socket.h>
 #include <zephyr/random/random.h>
+#include <zephyr/sys/reboot.h>
 #include <zephyr/app_version.h>
+#include <zephyr/task_wdt/task_wdt.h>
 
 #include "app.h"
 
@@ -33,6 +44,9 @@ LOG_MODULE_REGISTER(mqtt_ha, LOG_LEVEL_INF);
 #define RETRY_DELAY K_SECONDS(5)
 #define POLL_MS     1000
 #define DIAG_MS     60000
+/* Generous: DNS and TCP connect may block for tens of seconds. */
+#define WDT_MS      300000
+#define RELEASES    "https://github.com/grzegorz-grzeda/zephyr-ha-led/releases"
 
 static struct mqtt_client client;
 static uint8_t rx_buf[512];
@@ -43,12 +57,16 @@ static struct mqtt_topic will_topic;
 
 static char t_base[64], t_status[96], t_state[96], t_set[96], t_config[128], t_diag[96];
 static char t_relay_set[96]; /* <base>/relay/+/set */
+static char t_relay_auto_set[96]; /* <base>/relay/+/auto/set */
+static char t_version[96], t_restart[96];
+static int wdt_ch = -1;
 static char payload[768];
 
 static K_SEM_DEFINE(net_up, 0, 1);
 static atomic_t online;
 static atomic_t state_dirty;
 static atomic_t relay_dirty; /* bit per relay */
+static atomic_t relay_auto_dirty; /* bit per relay */
 static bool connected, closed;
 
 /* ---- JSON command from HA ---- */
@@ -214,10 +232,67 @@ static int publish_diag(void)
 	return publish(t_diag, payload, false);
 }
 
-/* <base>/relay/<n>/set (n = 1..9) → relay index, or -1 */
-static int relay_topic_index(const struct mqtt_utf8 *topic)
+static int publish_relay_auto(int idx)
 {
-	static const char head[] = "/relay/", tail[] = "/set";
+	char topic[112], val[8];
+
+	snprintf(topic, sizeof(topic), "%s/relay/%d/auto", t_base, idx + 1);
+	snprintf(val, sizeof(val), "%u", app_cfg.relay_auto_s[idx]);
+	return publish(topic, val, true);
+}
+
+static int publish_relay_auto_discovery(int idx)
+{
+	const char *id = app_device_id();
+	char topic[128];
+	int n = idx + 1;
+
+	snprintf(topic, sizeof(topic), "%s/number/zled_%s_relay%d_auto/config",
+		 app_cfg.discovery_prefix, id, n);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Relay %d auto-off\",\"unique_id\":\"zled_%s_relay%d_auto\","
+		 "\"entity_category\":\"config\",\"icon\":\"mdi:timer-outline\","
+		 "\"min\":0,\"max\":86400,\"step\":1,\"mode\":\"box\","
+		 "\"unit_of_measurement\":\"s\",\"device_class\":\"duration\","
+		 "\"command_topic\":\"%s/relay/%d/auto/set\","
+		 "\"state_topic\":\"%s/relay/%d/auto\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 n, id, n, t_base, n, t_base, n, t_status, id);
+	return publish(topic, payload, true);
+}
+
+static int publish_update_discovery(void)
+{
+	const char *id = app_device_id();
+	char topic[128];
+
+	snprintf(topic, sizeof(topic), "%s/update/zled_%s/config", app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Firmware\",\"unique_id\":\"zled_%s_fw\","
+		 "\"entity_category\":\"diagnostic\",\"device_class\":\"firmware\","
+		 "\"state_topic\":\"%s\",\"latest_version_topic\":\"%s/latest\","
+		 "\"release_url\":\"" RELEASES "\",\"title\":\"zephyr-ha-led\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, t_version, app_cfg.topic_prefix, t_status, id);
+	int rc = publish(topic, payload, true);
+
+	snprintf(topic, sizeof(topic), "%s/button/zled_%s_restart/config",
+		 app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Restart\",\"unique_id\":\"zled_%s_restart\","
+		 "\"entity_category\":\"config\",\"device_class\":\"restart\","
+		 "\"command_topic\":\"%s\",\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, t_restart, t_status, id);
+	return rc ?: publish(topic, payload, true);
+}
+
+/* <base>/relay/<n><tail> (n = 1..9) → relay index, or -1 */
+static int relay_topic_index(const struct mqtt_utf8 *topic, const char *tail)
+{
+	static const char head[] = "/relay/";
 	size_t base_len = strlen(t_base);
 	const char *t = (const char *)topic->utf8;
 
@@ -281,7 +356,10 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 	bool is_set = p->message.topic.topic.size == strlen(t_set) &&
 		      !memcmp(p->message.topic.topic.utf8, t_set, strlen(t_set));
 	/* Check the topic before reading the payload: both share rx_buf. */
-	int relay = is_set ? -1 : relay_topic_index(&p->message.topic.topic);
+	int relay = is_set ? -1 : relay_topic_index(&p->message.topic.topic, "/set");
+	int relay_auto = is_set ? -1 : relay_topic_index(&p->message.topic.topic, "/auto/set");
+	bool restart = p->message.topic.topic.size == strlen(t_restart) &&
+		       !memcmp(p->message.topic.topic.utf8, t_restart, strlen(t_restart));
 
 	/* Always drain the payload; keep it only if it fits. */
 	for (uint32_t left = len; left > 0;) {
@@ -304,6 +382,19 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		} else {
 			LOG_WRN("relay %d: bad payload", relay + 1);
 		}
+	} else if (relay_auto >= 0) {
+		char *end;
+		unsigned long secs = strtoul(buf, &end, 10);
+
+		/* HA may send "300.0" */
+		if (end != buf && (*end == '\0' || *end == '.')) {
+			relay_set_auto(relay_auto, secs);
+		}
+	} else if (restart && !strcmp(buf, "PRESS")) {
+		LOG_WRN("restart requested over MQTT");
+		mqtt_disconnect(c, NULL);
+		k_sleep(K_MSEC(200));
+		sys_reboot(SYS_REBOOT_COLD);
 	}
 }
 
@@ -387,6 +478,8 @@ static int on_connected(void)
 	struct mqtt_topic subs[] = {
 		{.topic = utf8(t_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_relay_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_relay_auto_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_restart), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 	};
 	struct mqtt_subscription_list list = {
 		.list = subs, .list_count = ARRAY_SIZE(subs), .message_id = 1};
@@ -395,17 +488,22 @@ static int on_connected(void)
 	rc = rc ?: publish_discovery();
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
 		rc = publish_relay_discovery(i);
+		rc = rc ?: publish_relay_auto_discovery(i);
 	}
+	rc = rc ?: publish_update_discovery();
 	for (int i = 0; rc == 0 && i < ARRAY_SIZE(sensors); i++) {
 		rc = publish_sensor_discovery(i);
 	}
 	rc = rc ?: publish(t_status, "online", true);
 	rc = rc ?: publish_diag();
+	rc = rc ?: publish(t_version, APP_VERSION_STRING, true);
 	rc = rc ?: publish_state();
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
 		rc = publish_relay(i);
+		rc = rc ?: publish_relay_auto(i);
 	}
 	atomic_clear(&relay_dirty);
+	atomic_clear(&relay_auto_dirty);
 	return rc;
 }
 
@@ -416,6 +514,7 @@ static void session(void)
 	int64_t next_diag = 0;
 
 	while (!closed && atomic_get(&online)) {
+		task_wdt_feed(wdt_ch);
 		fd.fd = client.transport.tcp.sock;
 		int ka = mqtt_keepalive_time_left(&client);
 		int n = zsock_poll(&fd, 1, ka >= 0 ? MIN(POLL_MS, ka) : POLL_MS);
@@ -432,6 +531,9 @@ static void session(void)
 			LOG_INF("connected to %s:%u", app_cfg.mqtt_host, app_cfg.mqtt_port);
 			rc = on_connected();
 			ready = true;
+			if (rc == 0) {
+				health_image_ok();
+			}
 			next_diag = k_uptime_get() + DIAG_MS;
 		}
 		if (rc == 0 && ready && k_uptime_get() >= next_diag) {
@@ -444,6 +546,9 @@ static void session(void)
 		for (int i = 0; rc == 0 && ready && i < relay_count(); i++) {
 			if (atomic_test_and_clear_bit(&relay_dirty, i)) {
 				rc = publish_relay(i);
+			}
+			if (rc == 0 && atomic_test_and_clear_bit(&relay_auto_dirty, i)) {
+				rc = publish_relay_auto(i);
 			}
 		}
 		if (rc) {
@@ -463,12 +568,17 @@ static void mqtt_thread(void)
 	snprintf(t_set, sizeof(t_set), "%s/set", t_base);
 	snprintf(t_diag, sizeof(t_diag), "%s/diag", t_base);
 	snprintf(t_relay_set, sizeof(t_relay_set), "%s/relay/+/set", t_base);
+	snprintf(t_relay_auto_set, sizeof(t_relay_auto_set), "%s/relay/+/auto/set", t_base);
+	snprintf(t_version, sizeof(t_version), "%s/version", t_base);
+	snprintf(t_restart, sizeof(t_restart), "%s/restart", t_base);
+	wdt_ch = health_wdt_add(WDT_MS, "mqtt");
 	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
 		 app_cfg.discovery_prefix, id);
 
 	for (;;) {
+		task_wdt_feed(wdt_ch);
 		if (!atomic_get(&online)) {
-			k_sem_take(&net_up, K_FOREVER);
+			k_sem_take(&net_up, K_SECONDS(60));
 			continue;
 		}
 		if (resolve() == 0 && connect_broker() == 0) {
@@ -504,6 +614,11 @@ void mqtt_ha_state_changed(void)
 void mqtt_ha_relay_changed(int idx)
 {
 	atomic_set_bit(&relay_dirty, idx);
+}
+
+void mqtt_ha_relay_auto_changed(int idx)
+{
+	atomic_set_bit(&relay_auto_dirty, idx);
 }
 
 void mqtt_ha_start(void)

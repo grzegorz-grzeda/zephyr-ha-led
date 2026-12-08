@@ -18,6 +18,7 @@ struct app_config {
 	uint16_t led_fade_ms; /* fade when a command gives no transition */
 	uint8_t led_boot;     /* boot policy, enum boot_policy */
 	uint8_t relay_boot[8];
+	uint32_t relay_auto_s[8]; /* auto-off after this many seconds, 0 = never */
 };
 
 /* What a light or relay does at power-on. */
@@ -34,6 +35,8 @@ const char *app_device_id(void);
 int app_config_init(void);
 /* Store a boot policy: key "led_boot" or "relay<n>_boot". */
 int app_config_save_policy(const char *key, uint8_t policy);
+/* Store a short value as a string: app/<key> = <val>. */
+int app_config_save(const char *key, const char *val);
 
 const char *boot_policy_name(uint8_t p);
 int boot_policy_parse(const char *s); /* policy, or -EINVAL */
@@ -76,6 +79,19 @@ int relay_init(void);
 int relay_count(void);
 bool relay_get(int idx);
 int relay_set(int idx, bool on);
+/* Switch on for `seconds` (0 = the relay's auto-off, if any), then off. */
+int relay_on_for(int idx, uint32_t seconds);
+/* Set and store a relay's auto-off (0 = never, max 86400 s). */
+int relay_set_auto(int idx, uint32_t seconds);
+
+/* BOOT button: short press toggles the light, 10 s hold = factory reset. */
+int button_init(void);
+
+/* Health (health.c): task watchdog and image confirmation. */
+int health_init(void);
+int health_wdt_add(uint32_t timeout_ms, const char *name); /* channel or < 0 */
+const char *health_wdt_task(void); /* task that starved before this boot, or NULL */
+void health_image_ok(void); /* confirm a new image: it reached the broker */
 
 void wifi_start(void);
 
@@ -83,5 +99,6 @@ void mqtt_ha_start(void);
 /* Tell the MQTT side the LED changed locally (shell), so it republishes. */
 void mqtt_ha_state_changed(void);
 void mqtt_ha_relay_changed(int idx);
+void mqtt_ha_relay_auto_changed(int idx);
 
 #endif

@@ -12,4 +12,6 @@ target_sources(app PRIVATE
 	src/mqtt_ha.c
 	src/state.c
 	src/diag.c
+	src/button.c
+	src/health.c
 )

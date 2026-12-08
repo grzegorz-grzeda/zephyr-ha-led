@@ -69,25 +69,28 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 			app_cfg.led_fade_ms = (uint16_t)MIN(strtoul(port, NULL, 10), 60000);
 		}
 		return rc;
-	} else if (!strcmp(key, "led_boot") || (!strncmp(key, "relay", 5) &&
-						 !strcmp(key + 6, "_boot"))) {
-		uint8_t *dst = key[0] == 'l' ? &app_cfg.led_boot : NULL;
-		int rc;
+	} else if (!strcmp(key, "led_boot")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
 
-		if (!dst) {
-			int n = key[5] - '1';
-
-			if (n < 0 || n >= (int)ARRAY_SIZE(app_cfg.relay_boot)) {
-				return -ENOENT;
-			}
-			dst = &app_cfg.relay_boot[n];
-		}
-		rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
-		if (rc == 0) {
-			rc = boot_policy_parse(port);
-			*dst = rc >= 0 ? (uint8_t)rc : *dst;
-		}
+		rc = rc ?: boot_policy_parse(port);
+		app_cfg.led_boot = rc >= 0 ? (uint8_t)rc : app_cfg.led_boot;
 		return rc < 0 ? rc : 0;
+	} else if (!strncmp(key, "relay", 5) && key[5] >= '1' &&
+		   key[5] < '1' + (int)ARRAY_SIZE(app_cfg.relay_boot)) {
+		int n = key[5] - '1';
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc) {
+			return rc;
+		} else if (!strcmp(key + 6, "_boot")) {
+			rc = boot_policy_parse(port);
+			app_cfg.relay_boot[n] = rc >= 0 ? (uint8_t)rc : app_cfg.relay_boot[n];
+			return rc < 0 ? rc : 0;
+		} else if (!strcmp(key + 6, "_auto")) {
+			app_cfg.relay_auto_s[n] = MIN(strtoul(port, NULL, 10), 86400);
+			return 0;
+		}
+		return -ENOENT;
 	} else if (!strcmp(key, "user")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_user, sizeof(app_cfg.mqtt_user));
 	} else if (!strcmp(key, "pass")) {
@@ -104,14 +107,18 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 
 SETTINGS_STATIC_HANDLER_DEFINE(app, "app", NULL, app_set, NULL, NULL);
 
-int app_config_save_policy(const char *key, uint8_t policy)
+int app_config_save(const char *key, const char *val)
 {
 	char name[24];
-	const char *val = boot_policy_name(policy);
 
 	snprintf(name, sizeof(name), "app/%s", key);
 	/* Stored like `settings write string`: the characters, no NUL. */
 	return settings_save_one(name, val, strlen(val));
+}
+
+int app_config_save_policy(const char *key, uint8_t policy)
+{
+	return app_config_save(key, boot_policy_name(policy));
 }
 
 int app_config_init(void)

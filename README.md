@@ -16,9 +16,13 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
 | Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, availability (LWT), diagnostic sensors |
 | State | Light and relay state survive reboots, power cuts and FOTA; boot policy off / on / last per output |
+| Button | BOOT (GPIO9): short press toggles the light, 10 s hold = factory reset |
+| Timers | Auto-off per relay (stored, HA number), one-shot `relay <n> on <s>` in the shell |
+| Health | Task watchdog (system work queue, MQTT thread) on the hardware one; a new image is confirmed only after it reaches the broker |
+| Updates | HA update entity: installed version vs. the latest GitHub release; HA Restart button |
 | LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
-| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay` |
+| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
 > **Not for production.** Images are signed with MCUboot's public development key, SMP
@@ -57,6 +61,9 @@ settings write string app/prefix zled
 settings write string app/discovery homeassistant
 settings write string app/max_bri 100
 settings write string app/fade_ms 500
+settings write string app/led_boot last      # off | on | last
+settings write string app/relay1_boot off    # per relay, 1..4
+settings write string app/relay1_auto 0      # auto-off seconds, 0 = never
 kernel reboot cold
 ```
 
@@ -80,8 +87,33 @@ The light and the relays are saved a few seconds after each change (`state/light
 | `last` | as before the reboot |
 
 Defaults: light `last`, relays `off` (never switch a mains load on by surprise).
+A relay restored on at boot starts its auto-off timer again.
 `led boot` shows it, `led boot off` sets and stores it; `relay boot` lists all,
 `relay boot 2 last` sets relay 2. The light fades in at boot with the default fade.
+
+### Relay timers
+
+Auto-off: a relay switched on (from HA, the shell or at boot) turns itself off after its
+auto-off time, counted on the device, so it works without HA. HA shows it as "Relay <n>
+auto-off" (seconds, 0 = never, max 86400) under the device's configuration;
+`relay auto` lists them, `relay auto 2 1800` sets and stores relay 2's.
+Switching on again restarts the timer.
+
+One-shot: `relay 2 on 600` switches relay 2 on for 10 minutes, whatever its auto-off.
+
+### BOOT button
+
+| Press | Action |
+|---|---|
+| short (< 1 s) | toggle the light |
+| hold 10 s | factory reset: the light turns red, the settings partition (Wi-Fi, MQTT, saved state) is erased, reboot |
+
+### Watchdog
+
+A task watchdog watches the system work queue (LED, Wi-Fi, saves, button; 10 s) and the MQTT
+thread (5 min, DNS and TCP connects can be slow), backed by the chip's hardware watchdog. A
+starving task reboots the device; "Last reset" in HA then reads `watchdog: <task>`.
+`diag hang` blocks the work queue to try it.
 
 ### Diagnostics
 
@@ -89,7 +121,36 @@ The device publishes `zled/<id>/diag` on connect and every minute; HA shows it a
 sensors on the device page: Wi-Fi signal (dBm), Wi-Fi network, IP address, Uptime and Last reset
 (`power-on`, `software`, `watchdog`, `brownout`, ...). Uptimes that keep starting over, or a reset
 reason other than `software` / `power-on`, point at crashes or power trouble; a signal below
-about -75 dBm explains flaky FOTA.
+about -75 dBm explains flaky FOTA. `diag` in the shell prints the same JSON.
+
+HA also gets a **Restart** button (device configuration) and a **Firmware** update entity:
+installed version from `zled/<id>/version`, latest from the retained `zled/latest`. The device
+can't reach GitHub, so let HA fetch the latest release and publish it:
+
+```yaml
+# configuration.yaml
+rest_command:
+  zled_latest_release:
+    url: https://api.github.com/repos/grzegorz-grzeda/zephyr-ha-led/releases/latest
+
+# automation
+alias: zled latest release
+triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: time_pattern
+    hours: /6
+actions:
+  - action: rest_command.zled_latest_release
+    response_variable: rel
+  - action: mqtt.publish
+    data:
+      topic: zled/latest
+      retain: true
+      payload: "{{ rel.content.tag_name | replace('v', '') }}"
+```
+
+HA then shows "Update available" with a link to the release; install it with SMP (below).
 
 ### Effects and transitions
 
@@ -134,6 +195,14 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `zled/<id>/relay/<n>/state` | out, retained | `ON` / `OFF` |
 | `zled/<id>/relay/<n>/set` | in | `ON` / `OFF` |
 | `homeassistant/sensor/zled_<id>_<key>/config` | out, retained | HA discovery, key = `rssi`, `ssid`, `ip`, `uptime`, `reset` |
+| `homeassistant/number/zled_<id>_relay<n>_auto/config` | out, retained | HA discovery |
+| `zled/<id>/relay/<n>/auto` | out, retained | auto-off seconds, `0` = never |
+| `zled/<id>/relay/<n>/auto/set` | in | seconds |
+| `homeassistant/update/zled_<id>/config` | out, retained | HA discovery |
+| `zled/<id>/version` | out, retained | `0.7.0` |
+| `zled/latest` | in (HA), retained | latest release, e.g. `0.7.0` |
+| `homeassistant/button/zled_<id>_restart/config` | out, retained | HA discovery |
+| `zled/<id>/restart` | in | `PRESS`: reboot |
 | `zled/<id>/diag` | out, every minute | `{"rssi":-77,"ssid":"...","channel":10,"ip":"10.0.20.45","uptime":3600,"reset":"power-on"}` |
 
 The device appears in HA automatically (MQTT integration, discovery on).
@@ -158,14 +227,16 @@ occasionally dropped the device mid-upload, and at -88 dBm it happened every tim
 `wifi status` shows the RSSI. While the link is down, MQTT logs `ENOBUFS` (-105) and SMP goes
 quiet for up to a minute until Wi-Fi reconnects. Aim for -70 dBm or better, or flash over USB.
 
-MCUboot swaps to the new image; the app confirms itself on boot. If it never boots far
-enough to confirm, the next reset reverts to the old one.
+MCUboot swaps to the new image (about 25 s before the app starts). The app confirms it once
+it has connected to the MQTT broker. If it doesn't within 5 minutes, or crashes before, it
+reboots and MCUboot goes back to the old one. The old image keeps the saved settings.
 
 ## Pins (nanoESP32-C6)
 
 | GPIO | Use |
 |---|---|
 | 8 | on-board WS2812 (I2S data) |
+| 9 | BOOT button (strapping pin, input after boot) |
 | 18, 19, 20, 21 | Relay 1-4 (SSR inputs, active high, 3.3 V) |
 | 22 | free, kept for an external LED strip |
 | 16, 17 | UART0 console (CH343) |
@@ -173,7 +244,7 @@ enough to confirm, the next reset reverts to the old one.
 Relays avoid strapping (4, 5, 8, 9, 15), JTAG (4-7), USB (12, 13), UART0 (16, 17),
 flash (24-30) pins, and the board DTS's SPI2/I2C0 pins (2, 6, 7, 10).
 
-Relays are off at boot and after every reset. Between reset and `relay_init` the pins are
+Relays are off at boot and after every reset, unless their boot policy says otherwise. Between reset and `relay_init` the pins are
 inputs: add a 10 kΩ pull-down per SSR input so a floating pin never switches a load.
 An SSR's input LED needs a few mA; check that the GPIO (about 20 mA max) can drive it,
 or use a transistor. Mains wiring is at your own risk.

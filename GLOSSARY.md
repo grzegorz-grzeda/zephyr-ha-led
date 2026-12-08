@@ -12,3 +12,7 @@
 - **Stored network**: Wi-Fi credentials saved with `wifi cred add`, used for auto-connect.
 - **Boot policy**: what an output does at power-on: `off`, `on` or `last` (as before the reboot).
 - **Diagnostics**: link and health values (RSSI, IP, uptime, reset cause) shown as HA diagnostic sensors.
+- **Auto-off**: a relay's stored timer; switched on, it turns itself off after this many seconds.
+- **Factory reset**: erasing the settings partition (Wi-Fi, MQTT, saved state) with a 10 s BOOT hold.
+- **Image confirmation**: marking a new MCUboot image permanent; done after the first MQTT connection.
+- **Task watchdog**: per-task deadlines (system work queue, MQTT thread) that reboot the device when missed.
