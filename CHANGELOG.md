@@ -3,6 +3,13 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.12.1] - 2026-12-08
+
+### Changed
+
+- mDNS answers carry a 120 s TTL (was Zephyr's 600 s): after a new DHCP address, other
+  hosts' caches catch up within two minutes.
+
 ## [0.12.0] - 2026-12-08
 
 ### Added
