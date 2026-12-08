@@ -10,4 +10,6 @@ target_sources(app PRIVATE
 	src/relay.c
 	src/wifi.c
 	src/mqtt_ha.c
+	src/state.c
+	src/diag.c
 )

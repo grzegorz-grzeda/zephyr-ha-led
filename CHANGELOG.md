@@ -3,10 +3,20 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- Diagnostic sensors in Home Assistant: Wi-Fi signal, Wi-Fi network, IP address, uptime and
+  last reset cause, from `zled/<id>/diag` (on connect and every minute).
+- Light and relay state survive reboots, power cuts and FOTA (`state/light`, `state/relays`,
+  saved 3 s after the last change).
+- Boot policy per output, `off` / `on` / `last`: `app/led_boot` (default `last`) and
+  `app/relay<n>_boot` (default `off`); shell `led boot`, `relay boot`.
 
 ### Changed
 
+- The light fades in at boot with the default fade.
 - README: FOTA troubleshooting. Failed uploads come from Wi-Fi drops at weak RSSI, not
   from buffers. Use `--mtu 512` as a fallback.
 

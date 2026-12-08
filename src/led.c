@@ -315,7 +315,14 @@ int led_init(void)
 		return -ENODEV;
 	}
 	rng = sys_rand32_get() | 1;
-	return led_set_fade(&state, 0);
+
+	/* Start dark, then fade to the boot state (policy app/led_boot). */
+	struct led_state s = state;
+	bool saved = state_saved_light(&s);
+
+	s.on = boot_policy_apply(app_cfg.led_boot, saved && s.on);
+	led_set_fade(&state, 0);
+	return led_set(&s);
 }
 
 struct led_state led_get(void)
@@ -350,6 +357,7 @@ int led_set_fade(const struct led_state *s, uint32_t transition_ms)
 
 	/* Render the first frame now; the tick continues if needed. */
 	k_work_reschedule(&tick, K_NO_WAIT);
+	state_changed();
 	return 0;
 }
 
@@ -404,7 +412,7 @@ int led_set_max_pct(uint8_t pct)
 
 /*
  * Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] |
- * max [1-100] | fade [ms]. Without [ms] changes use the default fade.
+ * max [1-100] | fade [ms] | boot [off|on|last]. Without [ms] changes use the default fade.
  */
 static int cmd_on_off(const struct shell *sh, size_t argc, char **argv)
 {
@@ -492,6 +500,26 @@ static int cmd_fade(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_boot(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc == 2) {
+		int p = boot_policy_parse(argv[1]);
+
+		if (p < 0) {
+			shell_error(sh, "use off, on or last");
+			return p;
+		}
+		app_cfg.led_boot = (uint8_t)p;
+		p = app_config_save_policy("led_boot", (uint8_t)p);
+		if (p) {
+			shell_error(sh, "failed: %d", p);
+			return p;
+		}
+	}
+	shell_print(sh, "at boot: %s", boot_policy_name(app_cfg.led_boot));
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD(on, NULL, "Turn on", cmd_on_off),
 	SHELL_CMD(off, NULL, "Turn off", cmd_on_off),
@@ -500,5 +528,6 @@ SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD_ARG(fx, NULL, "Effects: fx [name]", cmd_fx, 1, 1),
 	SHELL_CMD_ARG(max, NULL, "Output cap, stored: max [1-100]", cmd_max, 1, 1),
 	SHELL_CMD_ARG(fade, NULL, "Default fade, stored: fade [0-60000 ms]", cmd_fade, 1, 1),
+	SHELL_CMD_ARG(boot, NULL, "State at power-on, stored: boot [off|on|last]", cmd_boot, 1, 1),
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(led, &led_cmds, "LED strip", NULL);

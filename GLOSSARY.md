@@ -10,3 +10,5 @@
 - **Gamma correction**: maps perceived level to LED duty (gamma 2.2), so equal steps look equal.
 - **Transition**: a fade of color (through HSV) and brightness from what is shown to the new state.
 - **Stored network**: Wi-Fi credentials saved with `wifi cred add`, used for auto-connect.
+- **Boot policy**: what an output does at power-on: `off`, `on` or `last` (as before the reboot).
+- **Diagnostics**: link and health values (RSSI, IP, uptime, reset cause) shown as HA diagnostic sensors.

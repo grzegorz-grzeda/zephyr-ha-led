@@ -23,6 +23,8 @@ int main(void)
 	settings_subsys_init();
 	settings_load();
 
+	diag_init();
+
 	led_init();
 	relay_init();
 	wifi_start();

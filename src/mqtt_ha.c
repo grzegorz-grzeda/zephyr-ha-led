@@ -8,7 +8,11 @@
  *   <prefix>/<id>/relay/<n>/state   ON/OFF (retained), n = 1..4
  *   <prefix>/<id>/relay/<n>/set     ON/OFF from HA
  *   <discovery>/light/zled_<id>/config            light discovery (retained)
+ *   <prefix>/<id>/diag     {"rssi":..,"ssid":..,"ip":..,"uptime":..,"reset":..},
+ *                          on connect and every minute
+ *   <discovery>/light/zled_<id>/config            light discovery (retained)
  *   <discovery>/switch/zled_<id>_relay<n>/config  switch discovery (retained)
+ *   <discovery>/sensor/zled_<id>_<key>/config     diagnostic sensors (retained)
  */
 #include <stdio.h>
 #include <string.h>
@@ -28,6 +32,7 @@ LOG_MODULE_REGISTER(mqtt_ha, LOG_LEVEL_INF);
 
 #define RETRY_DELAY K_SECONDS(5)
 #define POLL_MS     1000
+#define DIAG_MS     60000
 
 static struct mqtt_client client;
 static uint8_t rx_buf[512];
@@ -36,7 +41,7 @@ static struct net_sockaddr_storage broker;
 static struct mqtt_utf8 user, pass, will_msg;
 static struct mqtt_topic will_topic;
 
-static char t_base[64], t_status[96], t_state[96], t_set[96], t_config[128];
+static char t_base[64], t_status[96], t_state[96], t_set[96], t_config[128], t_diag[96];
 static char t_relay_set[96]; /* <base>/relay/+/set */
 static char payload[768];
 
@@ -169,6 +174,44 @@ static int publish_relay_discovery(int idx)
 		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
 		 n, id, n, t_base, n, t_base, n, t_status, id);
 	return publish(topic, payload, true);
+}
+
+/* Diagnostic sensors: a value from <base>/diag each, in the device's diagnostic list. */
+static const struct {
+	const char *key, *name, *extra;
+} sensors[] = {
+	{"rssi", "Wi-Fi signal",
+	 "\"device_class\":\"signal_strength\",\"unit_of_measurement\":\"dBm\","
+	 "\"state_class\":\"measurement\","},
+	{"ssid", "Wi-Fi network", "\"icon\":\"mdi:wifi\","},
+	{"ip", "IP address", "\"icon\":\"mdi:ip-network\","},
+	{"uptime", "Uptime",
+	 "\"device_class\":\"duration\",\"unit_of_measurement\":\"s\","},
+	{"reset", "Last reset", "\"icon\":\"mdi:restart\","},
+};
+
+static int publish_sensor_discovery(int idx)
+{
+	const char *id = app_device_id();
+	char topic[128];
+
+	snprintf(topic, sizeof(topic), "%s/sensor/zled_%s_%s/config", app_cfg.discovery_prefix,
+		 id, sensors[idx].key);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"%s\",\"unique_id\":\"zled_%s_%s\",%s"
+		 "\"entity_category\":\"diagnostic\","
+		 "\"state_topic\":\"%s\",\"value_template\":\"{{ value_json.%s }}\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 sensors[idx].name, id, sensors[idx].key, sensors[idx].extra, t_diag,
+		 sensors[idx].key, t_status, id);
+	return publish(topic, payload, true);
+}
+
+static int publish_diag(void)
+{
+	diag_json(payload, sizeof(payload));
+	return publish(t_diag, payload, false);
 }
 
 /* <base>/relay/<n>/set (n = 1..9) → relay index, or -1 */
@@ -353,7 +396,11 @@ static int on_connected(void)
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
 		rc = publish_relay_discovery(i);
 	}
+	for (int i = 0; rc == 0 && i < ARRAY_SIZE(sensors); i++) {
+		rc = publish_sensor_discovery(i);
+	}
 	rc = rc ?: publish(t_status, "online", true);
+	rc = rc ?: publish_diag();
 	rc = rc ?: publish_state();
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
 		rc = publish_relay(i);
@@ -366,6 +413,7 @@ static void session(void)
 {
 	struct zsock_pollfd fd = {.events = ZSOCK_POLLIN};
 	bool ready = false;
+	int64_t next_diag = 0;
 
 	while (!closed && atomic_get(&online)) {
 		fd.fd = client.transport.tcp.sock;
@@ -384,6 +432,11 @@ static void session(void)
 			LOG_INF("connected to %s:%u", app_cfg.mqtt_host, app_cfg.mqtt_port);
 			rc = on_connected();
 			ready = true;
+			next_diag = k_uptime_get() + DIAG_MS;
+		}
+		if (rc == 0 && ready && k_uptime_get() >= next_diag) {
+			rc = publish_diag();
+			next_diag += DIAG_MS;
 		}
 		if (rc == 0 && ready && atomic_cas(&state_dirty, 1, 0)) {
 			rc = publish_state();
@@ -408,6 +461,7 @@ static void mqtt_thread(void)
 	snprintf(t_status, sizeof(t_status), "%s/status", t_base);
 	snprintf(t_state, sizeof(t_state), "%s/state", t_base);
 	snprintf(t_set, sizeof(t_set), "%s/set", t_base);
+	snprintf(t_diag, sizeof(t_diag), "%s/diag", t_base);
 	snprintf(t_relay_set, sizeof(t_relay_set), "%s/relay/+/set", t_base);
 	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
 		 app_cfg.discovery_prefix, id);

@@ -14,9 +14,10 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
 | Names | DNS from DHCP, `.local` via mDNS resolver; device answers as `zled-<mac>.local` |
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
-| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, availability (LWT) |
+| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, availability (LWT), diagnostic sensors |
+| State | Light and relay state survive reboots, power cuts and FOTA; boot policy off / on / last per output |
 | LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
-| Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot, HA switches |
+| Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
@@ -67,6 +68,29 @@ LED test: `led rgb 255 0 0`, `led rgb 0 0 255 2000` (2 s fade), `led bri 64`, `l
 
 Relay test: `relay` lists them, `relay 2 on`, `relay 2 off`, `relay 2 toggle`.
 
+### State after a reboot
+
+The light and the relays are saved a few seconds after each change (`state/light`,
+`state/relays`) and come back after a reboot, a power cut or a FOTA update, per boot policy:
+
+| Policy | At power-on |
+|---|---|
+| `off` | off (color, brightness and effect still restored for the next on) |
+| `on` | on |
+| `last` | as before the reboot |
+
+Defaults: light `last`, relays `off` (never switch a mains load on by surprise).
+`led boot` shows it, `led boot off` sets and stores it; `relay boot` lists all,
+`relay boot 2 last` sets relay 2. The light fades in at boot with the default fade.
+
+### Diagnostics
+
+The device publishes `zled/<id>/diag` on connect and every minute; HA shows it as diagnostic
+sensors on the device page: Wi-Fi signal (dBm), Wi-Fi network, IP address, Uptime and Last reset
+(`power-on`, `software`, `watchdog`, `brownout`, ...). Uptimes that keep starting over, or a reset
+reason other than `software` / `power-on`, point at crashes or power trouble; a signal below
+about -75 dBm explains flaky FOTA.
+
 ### Effects and transitions
 
 HA shows an Effect list on the light: None, Rainbow, Breathe, Chase, Fire, Candle, Strobe,
@@ -109,6 +133,8 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `homeassistant/switch/zled_<id>_relay<n>/config` | out, retained | HA discovery, n = 1..4 |
 | `zled/<id>/relay/<n>/state` | out, retained | `ON` / `OFF` |
 | `zled/<id>/relay/<n>/set` | in | `ON` / `OFF` |
+| `homeassistant/sensor/zled_<id>_<key>/config` | out, retained | HA discovery, key = `rssi`, `ssid`, `ip`, `uptime`, `reset` |
+| `zled/<id>/diag` | out, every minute | `{"rssi":-77,"ssid":"...","channel":10,"ip":"10.0.20.45","uptime":3600,"reset":"power-on"}` |
 
 The device appears in HA automatically (MQTT integration, discovery on).
 
