@@ -8,6 +8,9 @@
 
 /* Longest strip the firmware drives (devicetree chain-length). */
 #define LED_COUNT_MAX 300
+/* Effect speed in percent of normal. */
+#define LED_SPEED_MIN 10
+#define LED_SPEED_MAX 400
 
 /* Runtime configuration, from settings ("app/..."), defaults from Kconfig. */
 struct app_config {
@@ -20,6 +23,8 @@ struct app_config {
 	uint8_t led_max_pct; /* 1-100, caps the physical output */
 	uint16_t led_count;  /* LEDs in use, 1..LED_COUNT_MAX */
 	uint16_t led_fade_ms; /* fade when a command gives no transition */
+	uint16_t led_speed;   /* effect speed, LED_SPEED_MIN..MAX % */
+	bool led_reverse;     /* effects run from the other end */
 	uint8_t led_boot;     /* boot policy, enum boot_policy */
 	uint8_t relay_boot[8];
 	uint32_t relay_auto_s[8]; /* auto-off after this many seconds, 0 = never */
@@ -80,6 +85,9 @@ int led_set_max_pct(uint8_t pct);
 int led_set_count(uint16_t n);
 /* Set and store the default fade (0-60000 ms). */
 int led_set_default_fade(uint16_t ms);
+/* Set and store the effect speed (10-400 %) and direction, applied at once. */
+int led_set_speed(uint16_t pct);
+int led_set_reverse(bool reverse);
 
 /* Relays (GPIO outputs from zephyr,user relay-gpios); boot state per policy. */
 int relay_init(void);
@@ -115,6 +123,7 @@ void mqtt_ha_start(void);
 void mqtt_ha_state_changed(void);
 void mqtt_ha_relay_changed(int idx);
 void mqtt_ha_relay_auto_changed(int idx);
+void mqtt_ha_fx_changed(void); /* effect speed or direction */
 /* FOTA progress for HA's update entity: 0-100 %, -1 = done or failed. */
 void mqtt_ha_fota_progress(int pct);
 

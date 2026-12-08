@@ -16,6 +16,7 @@ struct app_config app_cfg = {
 	.led_max_pct = CONFIG_APP_LED_MAX_BRIGHTNESS_PCT,
 	.led_fade_ms = CONFIG_APP_LED_TRANSITION_MS,
 	.led_count = CONFIG_APP_LED_COUNT,
+	.led_speed = CONFIG_APP_LED_FX_SPEED,
 	.led_boot = BOOT_LAST,
 	.fw_url = CONFIG_APP_FW_URL,
 	/* relay_boot: all BOOT_OFF (0), never switch mains loads on by surprise */
@@ -69,6 +70,21 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 
 		if (rc == 0) {
 			app_cfg.led_count = CLAMP(strtoul(port, NULL, 10), 1, LED_COUNT_MAX);
+		}
+		return rc;
+	} else if (!strcmp(key, "fx_speed")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			app_cfg.led_speed =
+				CLAMP(strtoul(port, NULL, 10), LED_SPEED_MIN, LED_SPEED_MAX);
+		}
+		return rc;
+	} else if (!strcmp(key, "fx_reverse")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			app_cfg.led_reverse = port[0] == '1';
 		}
 		return rc;
 	} else if (!strcmp(key, "fade_ms")) {

@@ -118,6 +118,8 @@ settings write string app/discovery homeassistant
 settings write string app/max_bri 100
 settings write string app/fade_ms 500
 settings write string app/led_count 1        # LEDs on GPIO22, 1 = board LED only
+settings write string app/fx_speed 100       # effect speed, 10-400 %
+settings write string app/fx_reverse 0       # 1 = effects run from the other end
 settings write string app/led_boot last      # off | on | last
 settings write string app/relay1_boot off    # per relay, 1..4
 settings write string app/relay1_auto 0      # auto-off seconds, 0 = never
@@ -251,10 +253,45 @@ running image alone. The whole update takes about 20 s download + 25 s swap.
 
 ### Effects and transitions
 
-HA shows an Effect list on the light: None, Rainbow, Breathe, Chase, Fire, Candle, Strobe,
-Twinkle. The device renders them itself (about 33 frames/s), so they stay smooth without
-MQTT traffic. Fire and Candle use their own colors; the others use the light's color.
-Chase runs along a strip; on a single LED it blinks. Pick None to stop an effect.
+HA shows an Effect list on the light. The device renders them itself (about 33 frames/s),
+so they stay smooth without MQTT traffic. Pick None to stop an effect.
+
+| Effect | What it does | Color |
+|---|---|---|
+| Rainbow | hue wheel spread along the strip, turning | own |
+| Breathe | slow fade up and down | light's |
+| Chase | a dot with a short tail runs along; blinks on one LED | light's |
+| Fire | flickering flames | own |
+| Candle | calm warm flicker | own |
+| Strobe | short flashes | light's |
+| Twinkle | dim base, random LEDs sparkle and fade | light's |
+| Comet | a head runs along the strip, wraps, fraying tail behind | light's |
+| Theater | every third LED lit, marching along (theatre marquee) | light's |
+| Scanner | a dot sweeps back and forth with a short tail | light's |
+| Wipe | fills from the start, holds, clears from the start | light's |
+| Meteor rain | meteors fall along the strip, tails decay unevenly | light's |
+| Color cycle | the whole strip through the hue wheel, ~8 s a turn | own |
+| Aurora | green, blue and violet waves drifting both ways | own |
+| Gradient | static: the light's color to its complement along the strip | light's |
+| Lava | slow red and orange blobs | own |
+| Sunrise | deep red to warm white over 10 min, then holds | own |
+| Sunset | the reverse over 10 min, then the light turns off | own |
+| Police | red half, then blue half, two flashes each | own |
+| Sparkle | the light's color with short white glints | light's |
+| Heartbeat | lub-dub pulse, about 55 a minute | light's |
+
+Effects that move need a strip; on the board's single LED most of them reduce to a blink or
+a pulse. Brightness applies to all of them.
+
+**Effect speed** (`app/fx_speed`, 10-400 %, default 100) scales every effect's clock:
+200 % runs twice as fast, Sunrise and Sunset then take 5 min. **Effect reverse**
+(`app/fx_reverse`) runs them from the other end of the strip. Both are in Home Assistant
+(Effect speed, Effect reverse, under the device's configuration), on the configuration page
+(Light tab) and in the shell: `led speed 150`, `led reverse on`. Changes apply at once and
+are stored. Turning the light on, or picking an effect, starts the effect over, so a
+Sunrise automation starts from dark.
+
+The shell takes names with a space in quotes: `led fx "Meteor rain"`.
 
 `transition` (seconds, fractions allowed) fades color and brightness, also on/off. Without
 it (UI clicks, shell commands without `[ms]`) the default fade applies: `app/fade_ms`,
@@ -297,6 +334,12 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `zled/<id>/relay/<n>/auto/set` | in | seconds |
 | `homeassistant/update/zled_<id>/config` | out, retained | HA discovery |
 | `zled/<id>/version` | out, retained | `{"installed_version":"0.8.0","in_progress":false}`, during FOTA `"in_progress":true,"update_percentage":40` |
+| `homeassistant/number/zled_<id>_fx_speed/config` | out, retained | HA discovery |
+| `zled/<id>/fx/speed` | out, retained | effect speed in %, `10`-`400` |
+| `zled/<id>/fx/speed/set` | in | percent |
+| `homeassistant/switch/zled_<id>_fx_reverse/config` | out, retained | HA discovery |
+| `zled/<id>/fx/reverse` | out, retained | `ON` / `OFF` |
+| `zled/<id>/fx/reverse/set` | in | `ON` / `OFF` |
 | `zled/<id>/update/install` | in | `install`: HTTP FOTA from `app/fw_url` |
 | `zled/latest` | in (HA), retained | latest release, e.g. `0.7.0` |
 | `homeassistant/button/zled_<id>_restart/config` | out, retained | HA discovery |

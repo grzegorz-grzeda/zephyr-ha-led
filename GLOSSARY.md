@@ -6,6 +6,8 @@
 - **FOTA**: firmware update over the network: SMP upload from a PC or HTTP download from HA into slot 1, MCUboot swap, confirm after MQTT.
 - **Relay**: one of the four GPIO outputs driving an SSR input; a switch in Home Assistant.
 - **SMP**: Simple Management Protocol (MCUmgr), here over UDP port 1337.
+- **Effect speed**: how fast effects run, 10-400 % of normal (`app/fx_speed`).
+- **Effect reverse**: effects run from the other end of the strip (`app/fx_reverse`).
 - **Default fade**: the transition used when a command gives none (`app/fade_ms`).
 - **Gamma correction**: maps perceived level to LED duty (gamma 2.2), so equal steps look equal.
 - **Transition**: a fade of color (through HSV) and brightness from what is shown to the new state.

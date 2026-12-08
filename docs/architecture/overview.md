@@ -32,7 +32,7 @@ MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image s
 | `main.c` | Boot order: config → settings load → diag → health → LED → relays → button → Wi-Fi → web → MQTT |
 | `config.c` | `app/*` settings → `app_cfg`; defaults from `Kconfig` |
 | `state.c` | Saved light and relay state, written 3 s after the last change |
-| `led.c` | WS2812 over I2S, effects, HSV fades, gamma, output cap, LED count (ADR-0005) |
+| `led.c` | WS2812 over I2S, 21 effects on a speed-scaled clock, HSV fades, gamma, output cap, LED count (ADR-0005) |
 | `relay.c` | Relay outputs, boot policies, auto-off timers |
 | `button.c` | BOOT button: toggle, 10 s factory reset (erase storage) |
 | `wifi.c` | Connect to the stored network, retry; start setup mode when none |
@@ -50,7 +50,7 @@ MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image s
 
 ## Interfaces (the SemVer contract)
 
-- Settings keys: `app/host`, `port`, `user`, `pass`, `prefix`, `discovery`, `max_bri`, `fade_ms`, `led_count`, `led_boot`, `relay<n>_boot`, `relay<n>_auto`, `fw_url`, `admin`; `state/*`; Wi-Fi credentials.
+- Settings keys: `app/host`, `port`, `user`, `pass`, `prefix`, `discovery`, `max_bri`, `fade_ms`, `led_count`, `fx_speed`, `fx_reverse`, `led_boot`, `relay<n>_boot`, `relay<n>_auto`, `fw_url`, `admin`; `state/*`; Wi-Fi credentials.
 - MQTT topics under `<prefix>/<device id>/` and discovery under `<discovery>/…/zled_<device id>…`; table in `README.md`.
 - Configuration page form field names (scripted clients use them).
 

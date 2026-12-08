@@ -9,6 +9,8 @@
  *   <prefix>/<id>/relay/<n>/set     ON/OFF from HA
  *   <prefix>/<id>/relay/<n>/auto    auto-off seconds, 0 = never (retained)
  *   <prefix>/<id>/relay/<n>/auto/set  new auto-off from HA
+ *   <prefix>/<id>/fx/speed     effect speed in % (retained), .../fx/speed/set from HA
+ *   <prefix>/<id>/fx/reverse   ON/OFF effects run backwards (retained), .../set from HA
  *   <prefix>/<id>/version  {"installed_version":..,"in_progress":..} (retained)
  *   <prefix>/<id>/update/install  "install" from HA: HTTP FOTA from app/fw_url
  *   <prefix>/latest        latest released version, published by HA (retained)
@@ -20,6 +22,8 @@
  *   <discovery>/switch/zled_<id>_relay<n>/config  switch discovery (retained)
  *   <discovery>/sensor/zled_<id>_<key>/config     diagnostic sensors (retained)
  *   <discovery>/number/zled_<id>_relay<n>_auto/config  auto-off (retained)
+ *   <discovery>/number/zled_<id>_fx_speed/config      effect speed (retained)
+ *   <discovery>/switch/zled_<id>_fx_reverse/config    effect direction (retained)
  *   <discovery>/update/zled_<id>/config           firmware version (retained)
  *   <discovery>/button/zled_<id>_restart/config   restart (retained)
  */
@@ -51,7 +55,7 @@ LOG_MODULE_REGISTER(mqtt_ha, LOG_LEVEL_INF);
 
 static struct mqtt_client client;
 static uint8_t rx_buf[512];
-static uint8_t tx_buf[1024];
+static uint8_t tx_buf[1536];
 static struct net_sockaddr_storage broker;
 static struct mqtt_utf8 user, pass, will_msg;
 static struct mqtt_topic will_topic;
@@ -60,14 +64,16 @@ static char t_base[64], t_status[96], t_state[96], t_set[96], t_config[128], t_d
 static char t_relay_set[96]; /* <base>/relay/+/set */
 static char t_relay_auto_set[96]; /* <base>/relay/+/auto/set */
 static char t_version[96], t_restart[96], t_install[96];
+static char t_speed[96], t_speed_set[104], t_reverse[96], t_reverse_set[104];
 static int wdt_ch = -1;
-static char payload[768];
+static char payload[1152];
 
 static K_SEM_DEFINE(net_up, 0, 1);
 static atomic_t online;
 static atomic_t state_dirty;
 static atomic_t relay_dirty; /* bit per relay */
 static atomic_t relay_auto_dirty; /* bit per relay */
+static atomic_t fx_dirty;
 static atomic_t fota_pct = ATOMIC_INIT(-1);
 static atomic_t version_dirty;
 static bool connected, closed;
@@ -150,7 +156,7 @@ static int publish_state(void)
 static int publish_discovery(void)
 {
 	const char *id = app_device_id();
-	char effects[160] = "";
+	char effects[320] = "";
 
 	for (int i = 0; i < led_effect_count(); i++) {
 		size_t n = strlen(effects);
@@ -263,6 +269,45 @@ static int publish_relay_auto_discovery(int idx)
 		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
 		 n, id, n, t_base, n, t_base, n, t_status, id);
 	return publish(topic, payload, true);
+}
+
+static int publish_fx(void)
+{
+	char val[8];
+
+	snprintf(val, sizeof(val), "%u", app_cfg.led_speed);
+	int rc = publish(t_speed, val, true);
+
+	return rc ?: publish(t_reverse, app_cfg.led_reverse ? "ON" : "OFF", true);
+}
+
+static int publish_fx_discovery(void)
+{
+	const char *id = app_device_id();
+	char topic[128];
+
+	snprintf(topic, sizeof(topic), "%s/number/zled_%s_fx_speed/config",
+		 app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Effect speed\",\"unique_id\":\"zled_%s_fx_speed\","
+		 "\"entity_category\":\"config\",\"icon\":\"mdi:speedometer\","
+		 "\"min\":%d,\"max\":%d,\"step\":5,\"unit_of_measurement\":\"%%\","
+		 "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, LED_SPEED_MIN, LED_SPEED_MAX, t_speed_set, t_speed, t_status, id);
+	int rc = publish(topic, payload, true);
+
+	snprintf(topic, sizeof(topic), "%s/switch/zled_%s_fx_reverse/config",
+		 app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Effect reverse\",\"unique_id\":\"zled_%s_fx_reverse\","
+		 "\"entity_category\":\"config\",\"icon\":\"mdi:swap-horizontal\","
+		 "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, t_reverse_set, t_reverse, t_status, id);
+	return rc ?: publish(topic, payload, true);
 }
 
 static int publish_version(void)
@@ -382,6 +427,10 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		       !memcmp(p->message.topic.topic.utf8, t_restart, strlen(t_restart));
 	bool install = p->message.topic.topic.size == strlen(t_install) &&
 		       !memcmp(p->message.topic.topic.utf8, t_install, strlen(t_install));
+	bool speed = p->message.topic.topic.size == strlen(t_speed_set) &&
+		     !memcmp(p->message.topic.topic.utf8, t_speed_set, strlen(t_speed_set));
+	bool reverse = p->message.topic.topic.size == strlen(t_reverse_set) &&
+		       !memcmp(p->message.topic.topic.utf8, t_reverse_set, strlen(t_reverse_set));
 
 	/* Always drain the payload; keep it only if it fits. */
 	for (uint32_t left = len; left > 0;) {
@@ -411,6 +460,18 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		/* HA may send "300.0" */
 		if (end != buf && (*end == '\0' || *end == '.')) {
 			relay_set_auto(relay_auto, secs);
+		}
+	} else if (speed) {
+		char *end;
+		unsigned long pct = strtoul(buf, &end, 10);
+
+		/* HA may send "150.0" */
+		if (end != buf && (*end == '\0' || *end == '.')) {
+			led_set_speed((uint16_t)CLAMP(pct, LED_SPEED_MIN, LED_SPEED_MAX));
+		}
+	} else if (reverse) {
+		if (!strcmp(buf, "ON") || !strcmp(buf, "OFF")) {
+			led_set_reverse(buf[1] == 'N');
 		}
 	} else if (install && !strcmp(buf, "install")) {
 		LOG_INF("install requested over MQTT");
@@ -508,6 +569,8 @@ static int on_connected(void)
 		{.topic = utf8(t_relay_auto_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_restart), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_install), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_speed_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_reverse_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 	};
 	struct mqtt_subscription_list list = {
 		.list = subs, .list_count = ARRAY_SIZE(subs), .message_id = 1};
@@ -519,6 +582,7 @@ static int on_connected(void)
 		rc = rc ?: publish_relay_auto_discovery(i);
 	}
 	rc = rc ?: publish_update_discovery();
+	rc = rc ?: publish_fx_discovery();
 	for (int i = 0; rc == 0 && i < ARRAY_SIZE(sensors); i++) {
 		rc = publish_sensor_discovery(i);
 	}
@@ -526,6 +590,8 @@ static int on_connected(void)
 	rc = rc ?: publish_diag();
 	rc = rc ?: publish_version();
 	rc = rc ?: publish_state();
+	rc = rc ?: publish_fx();
+	atomic_clear(&fx_dirty);
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
 		rc = publish_relay(i);
 		rc = rc ?: publish_relay_auto(i);
@@ -574,6 +640,9 @@ static void session(void)
 		if (rc == 0 && ready && atomic_cas(&state_dirty, 1, 0)) {
 			rc = publish_state();
 		}
+		if (rc == 0 && ready && atomic_cas(&fx_dirty, 1, 0)) {
+			rc = publish_fx();
+		}
 		for (int i = 0; rc == 0 && ready && i < relay_count(); i++) {
 			if (atomic_test_and_clear_bit(&relay_dirty, i)) {
 				rc = publish_relay(i);
@@ -603,6 +672,10 @@ static void mqtt_thread(void)
 	snprintf(t_version, sizeof(t_version), "%s/version", t_base);
 	snprintf(t_restart, sizeof(t_restart), "%s/restart", t_base);
 	snprintf(t_install, sizeof(t_install), "%s/update/install", t_base);
+	snprintf(t_speed, sizeof(t_speed), "%s/fx/speed", t_base);
+	snprintf(t_speed_set, sizeof(t_speed_set), "%s/set", t_speed);
+	snprintf(t_reverse, sizeof(t_reverse), "%s/fx/reverse", t_base);
+	snprintf(t_reverse_set, sizeof(t_reverse_set), "%s/set", t_reverse);
 	wdt_ch = health_wdt_add(WDT_MS, "mqtt");
 	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
 		 app_cfg.discovery_prefix, id);
@@ -666,4 +739,9 @@ void mqtt_ha_start(void)
 	net_mgmt_add_event_callback(&l4_cb);
 	conn_mgr_mon_resend_status();
 	k_thread_start(mqtt_tid);
+}
+
+void mqtt_ha_fx_changed(void)
+{
+	atomic_set(&fx_dirty, 1);
 }

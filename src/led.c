@@ -6,7 +6,8 @@
  * from what is shown now to the target over the transition time: the color
  * through HSV (the short way round the hue wheel, so red → blue passes
  * magenta, not a dark mix), the brightness linearly. Effects shape each pixel
- * on top of that. Gamma correction maps the result to LED duty, so equal
+ * on top of that, on their own clock scaled by the effect speed (app/fx_speed);
+ * app/fx_reverse runs them from the other end. Gamma correction maps the result to LED duty, so equal
  * steps look equal; the output cap applies after it, on the physical output.
  * A delayed work item renders every TICK_MS while an effect runs or a fade
  * is in progress, and stops after.
@@ -44,12 +45,33 @@ enum {
 	FX_CANDLE,
 	FX_STROBE,
 	FX_TWINKLE,
+	/* v0.13.0: appended, so stored indices keep their meaning */
+	FX_COMET,
+	FX_THEATER,
+	FX_SCANNER,
+	FX_WIPE,
+	FX_METEOR,
+	FX_CYCLE,
+	FX_AURORA,
+	FX_GRADIENT,
+	FX_LAVA,
+	FX_SUNRISE,
+	FX_SUNSET,
+	FX_POLICE,
+	FX_SPARKLE,
+	FX_HEARTBEAT,
 	FX_COUNT,
 };
 
 static const char *const fx_names[FX_COUNT] = {
 	"None", "Rainbow", "Breathe", "Chase", "Fire", "Candle", "Strobe", "Twinkle",
+	"Comet", "Theater", "Scanner", "Wipe", "Meteor rain", "Color cycle", "Aurora",
+	"Gradient", "Lava", "Sunrise", "Sunset", "Police", "Sparkle", "Heartbeat",
 };
+
+/* Sunrise and Sunset last this long at speed 100 %. */
+#define DAWN_MS    600000U
+#define METEORS    4
 
 /* Gamma 2.2: perceived level (0-255) → LED duty. Non-zero stays non-zero. */
 static const uint8_t gamma8[256] = {
@@ -81,7 +103,12 @@ static struct led_rgb pixels[STRIP_LEN];
 static uint8_t heat[STRIP_LEN]; /* per-pixel effect state */
 static struct led_state state = {.brightness = 255, .r = 255, .g = 255, .b = 255};
 static struct shown from, to;
-static int64_t fade_start, fx_start;
+static int64_t fade_start, last_frame;
+/* Effect clock: ms since the effect started, scaled by app/fx_speed. */
+static uint32_t fx_t, fx_step;
+static uint16_t head; /* Comet, Scanner: last head position */
+static int16_t meteor[METEORS]; /* head positions, -1 = none */
+static bool sunset_done;
 static uint32_t fade_ms;
 static uint32_t rng;
 static K_MUTEX_DEFINE(lock);
@@ -96,6 +123,17 @@ static uint8_t rand8(void)
 	rng ^= rng >> 17;
 	rng ^= rng << 5;
 	return (uint8_t)rng;
+}
+
+static void fx_reset(void)
+{
+	fx_t = 0;
+	fx_step = 0;
+	head = 0;
+	memset(heat, 0, sizeof(heat));
+	for (int m = 0; m < METEORS; m++) {
+		meteor[m] = -1;
+	}
 }
 
 static uint8_t lerp8(uint8_t a, uint8_t b, uint32_t p1024)
@@ -211,16 +249,159 @@ static struct shown shown_at(int64_t now)
 	return (struct shown){.r = c.r, .g = c.g, .b = c.b, .bri = lerp8(from.bri, to.bri, p)};
 }
 
-/* One pixel of the effect: its color and level (0-255). */
-static void effect_pixel(size_t i, uint32_t t, const struct shown *base, struct led_rgb *c,
+/* Sine 0-255 over one turn of x (0-255); a parabola is close enough for light. */
+static uint8_t sin8(uint32_t x)
+{
+	uint32_t h = x & 127;
+	uint32_t y = h * (128 - h) * 127 / 4096;
+
+	return (uint8_t)((x & 128) ? 127 - y : 128 + y);
+}
+
+static struct led_rgb mix(struct led_rgb a, struct led_rgb b, uint32_t p1024)
+{
+	return (struct led_rgb){
+		.r = lerp8(a.r, b.r, p1024), .g = lerp8(a.g, b.g, p1024), .b = lerp8(a.b, b.b, p1024),
+	};
+}
+
+/* Dawn color at q/1024: deep red → orange → warm white. */
+static struct led_rgb dawn(uint32_t q)
+{
+	static const struct led_rgb red = {.r = 255, .g = 12, .b = 0};
+	static const struct led_rgb orange = {.r = 255, .g = 90, .b = 10};
+	static const struct led_rgb warm = {.r = 255, .g = 180, .b = 110};
+
+	return q < 512 ? mix(red, orange, q * 2) : mix(orange, warm, (q - 512) * 2);
+}
+
+/* Heat along the path from `from` to `to` (inclusive, the short way unless `wrap`). */
+static void paint(uint32_t from, uint32_t to, bool wrap)
+{
+	if (wrap && to < from) {
+		paint(from, N - 1, false);
+		from = 0;
+	}
+	for (uint32_t k = MIN(from, to); k <= MAX(from, to) && k < N; k++) {
+		heat[k] = 255;
+	}
+}
+
+/* Time-stepped effects: advance their state by one step (TICK_MS of effect time). */
+static void effect_step(void)
+{
+	switch (state.effect) {
+	case FX_FIRE:
+		for (size_t p = 0; p < N; p++) {
+			heat[p] = (uint8_t)((heat[p] * 3 + 90 + rand8() % 166) / 4);
+		}
+		break;
+	case FX_CANDLE:
+		for (size_t p = 0; p < N; p++) {
+			heat[p] = (uint8_t)((heat[p] * 7 + 170 + rand8() % 86) / 8);
+		}
+		break;
+	case FX_TWINKLE:
+		for (size_t p = 0; p < N; p++) {
+			heat[p] = (uint8_t)(heat[p] * 7 / 8);
+			if (rand8() < 6) {
+				heat[p] = 255;
+			}
+		}
+		break;
+	case FX_SPARKLE:
+		for (size_t p = 0; p < N; p++) {
+			heat[p] = (uint8_t)(heat[p] / 2);
+			if (rand8() < 2) {
+				heat[p] = 255;
+			}
+		}
+		break;
+	case FX_COMET: /* long tail that frays */
+		for (size_t p = 0; p < N; p++) {
+			heat[p] = (uint8_t)(heat[p] * (rand8() < 64 ? 6 : 7) / 8);
+		}
+		break;
+	case FX_SCANNER: /* short tail */
+		for (size_t p = 0; p < N; p++) {
+			heat[p] = (uint8_t)(heat[p] / 2);
+		}
+		break;
+	case FX_METEOR: {
+		uint32_t v = MAX(1U, N / 60); /* pixels per step */
+
+		for (size_t p = 0; p < N; p++) {
+			if (rand8() < 128) {
+				heat[p] = (uint8_t)(heat[p] * 3 / 4);
+			}
+		}
+		for (int m = 0; m < METEORS; m++) {
+			if (meteor[m] < 0) {
+				if (rand8() < 3) {
+					meteor[m] = 0;
+					heat[0] = 255;
+				}
+				continue;
+			}
+			uint32_t from = (uint32_t)meteor[m], to = from + v;
+
+			paint(from, MIN(to, N - 1), false);
+			meteor[m] = to < N ? (int16_t)to : -1;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+/* Once per frame, before the pixels: steps and moving heads. */
+static void effect_frame(void)
+{
+	uint32_t steps = fx_t / TICK_MS - fx_step;
+
+	fx_step += steps;
+	for (uint32_t k = 0; k < MIN(steps, 8U); k++) {
+		effect_step();
+	}
+	if (state.effect == FX_COMET) {
+		uint32_t period = CLAMP(N * 25, 1500U, 6000U);
+		uint32_t h = (uint32_t)((uint64_t)(fx_t % period) * N / period);
+
+		paint(head, h, true);
+		head = (uint16_t)h;
+	} else if (state.effect == FX_SCANNER) {
+		uint32_t span = MAX(2 * (N - 1), 1U);
+		uint32_t period = CLAMP(N * 40, 1500U, 5000U);
+		uint32_t x = (uint32_t)((uint64_t)(fx_t % period) * span / period);
+		uint32_t h = x < N ? x : span - x;
+
+		paint(head, h, false);
+		head = (uint16_t)h;
+	}
+}
+
+/* Heartbeat pulse: fast rise, slower fall; x in ms from its start. */
+static uint32_t pulse(int32_t x, uint32_t amp)
+{
+	if (x < 0 || x >= 250) {
+		return 0;
+	}
+	return x < 40 ? amp * x / 40 : amp * (250 - x) / 210;
+}
+
+/* One pixel of the effect at position p along the strip: its color and level (0-255). */
+static void effect_pixel(size_t p, uint32_t t, const struct shown *base, struct led_rgb *c,
 			 uint8_t *level)
 {
-	*c = (struct led_rgb){.r = base->r, .g = base->g, .b = base->b};
+	const struct led_rgb b = {.r = base->r, .g = base->g, .b = base->b};
+
+	*c = b;
 	*level = 255;
 
 	switch (state.effect) {
 	case FX_RAINBOW: /* hue wheel, one turn every ~4 s, spread along the strip */
-		*c = hue((uint8_t)(t / 16 + i * 256 / N));
+		*c = hue((uint8_t)(t / 16 + p * 256 / N));
 		break;
 	case FX_BREATHE: { /* 4 s period, eased so it lingers when dim */
 		uint32_t ph = t % 4000;
@@ -230,7 +411,7 @@ static void effect_pixel(size_t i, uint32_t t, const struct shown *base, struct 
 		break;
 	}
 	case FX_CHASE: { /* a dot with a tail runs along the strip; blinks on one LED */
-		uint32_t d = (t / 60 + N - i) % N;
+		uint32_t d = (t / 60 + N - p) % N;
 
 		if (N == 1) {
 			*level = (t / 250) % 2 ? 255 : 30;
@@ -240,25 +421,107 @@ static void effect_pixel(size_t i, uint32_t t, const struct shown *base, struct 
 		break;
 	}
 	case FX_FIRE: /* flickering orange, ignores the color */
-		heat[i] = (uint8_t)((heat[i] * 3 + 90 + rand8() % 166) / 4);
-		*c = (struct led_rgb){.r = 255, .g = (uint8_t)(heat[i] / 4), .b = 0};
-		*level = heat[i];
+		*c = (struct led_rgb){.r = 255, .g = (uint8_t)(heat[p] / 4), .b = 0};
+		*level = heat[p];
 		break;
 	case FX_CANDLE: /* calm warm flicker, ignores the color */
-		heat[i] = (uint8_t)((heat[i] * 7 + 170 + rand8() % 86) / 8);
 		*c = (struct led_rgb){.r = 255, .g = 120, .b = 20};
-		*level = heat[i];
+		*level = heat[p];
 		break;
 	case FX_STROBE: /* 60 ms flash every 400 ms */
 		*level = (t % 400) < 60 ? 255 : 0;
 		break;
 	case FX_TWINKLE: /* dim base, random pixels sparkle and fade */
-		heat[i] = (uint8_t)(heat[i] * 7 / 8);
-		if (rand8() < 6) {
-			heat[i] = 255;
-		}
-		*level = (uint8_t)(40 + heat[i] * 215 / 255);
+		*level = (uint8_t)(40 + heat[p] * 215 / 255);
 		break;
+	case FX_COMET:   /* a head runs along the strip, a fraying tail behind */
+	case FX_SCANNER: /* a dot sweeps back and forth with a short tail */
+	case FX_METEOR:  /* meteors fall along the strip, tails decay unevenly */
+		*level = heat[p];
+		break;
+	case FX_THEATER: /* every third LED lit, marching along */
+		*level = p % 3 == (t / 150) % 3 ? 255 : 0;
+		break;
+	case FX_WIPE: { /* fill from the start, hold, clear from the start, hold */
+		uint32_t f = CLAMP(N * 20, 1000U, 6000U);
+		uint32_t ph = t % (2 * f + 1000);
+		uint32_t edge;
+
+		if (ph < f) {
+			edge = ph * N / f;
+			*level = p < edge ? 255 : 0;
+		} else if (ph < f + 500) {
+			*level = 255;
+		} else if (ph < 2 * f + 500) {
+			edge = (ph - f - 500) * N / f;
+			*level = p < edge ? 0 : 255;
+		} else {
+			*level = 0;
+		}
+		break;
+	}
+	case FX_CYCLE: /* the whole strip through the hue wheel, one turn in ~8 s */
+		*c = hue((uint8_t)(t / 32));
+		break;
+	case FX_AURORA: { /* green-blue-violet waves drifting both ways */
+		uint32_t x = p * 256 / N;
+		uint32_t a = sin8(x * 3 + t / 20);
+		uint32_t w = sin8(x * 7 + 0x10000 - t / 31 % 0x10000);
+
+		*c = hue((uint8_t)(85 + (a + w) / 2 * 110 / 255));
+		*level = (uint8_t)(30 + sin8(x * 5 + t / 45) * (128 + w / 2) / 255 * 225 / 255);
+		break;
+	}
+	case FX_GRADIENT: { /* from the color to its complement along the strip */
+		struct hsv x = rgb_to_hsv(b.r, b.g, b.b);
+		uint32_t off = N > 1 ? p * (HUE_MAX / 2) / (N - 1) : 0;
+
+		*c = hsv_to_rgb((int32_t)((x.h + off) % HUE_MAX), x.s, 255);
+		break;
+	}
+	case FX_LAVA: { /* slow red and orange blobs, ignores the color */
+		uint32_t x = p * 256 / N;
+		uint32_t m = (sin8(x * 2 + t / 50) + sin8(x * 5 + 0x10000 - t / 73 % 0x10000) +
+			      sin8(x * 9 + t / 110)) / 3;
+		uint32_t hot = m > 100 ? (m - 100) * 255 / 155 : 0;
+
+		*c = (struct led_rgb){.r = 255, .g = (uint8_t)(hot * hot / 255 * 110 / 255), .b = 0};
+		*level = (uint8_t)(25 + hot * 230 / 255);
+		break;
+	}
+	case FX_SUNRISE: { /* DAWN_MS from deep red to warm white, then hold */
+		uint32_t q = (uint32_t)((uint64_t)MIN(t, DAWN_MS) * 1024 / DAWN_MS);
+
+		*c = dawn(q);
+		*level = (uint8_t)(8 + q * q / 1024 * 247 / 1024);
+		break;
+	}
+	case FX_SUNSET: { /* the reverse, then the light turns off */
+		uint32_t q = 1024 - (uint32_t)((uint64_t)MIN(t, DAWN_MS) * 1024 / DAWN_MS);
+
+		*c = dawn(q);
+		*level = (uint8_t)(q * q / 1024 * 255 / 1024);
+		break;
+	}
+	case FX_POLICE: { /* red half, then blue half, two flashes each */
+		uint32_t ph = t % 800;
+		bool left = ph < 400;
+		uint32_t w = ph % 400;
+		bool flash = w < 70 || (w >= 130 && w < 200);
+
+		*c = left ? (struct led_rgb){.r = 255} : (struct led_rgb){.b = 255};
+		*level = flash && (N == 1 || (p < N / 2) == left) ? 255 : 0;
+		break;
+	}
+	case FX_SPARKLE: /* the color, with short white glints */
+		*c = mix(b, (struct led_rgb){.r = 255, .g = 255, .b = 255}, heat[p] * 4);
+		break;
+	case FX_HEARTBEAT: { /* lub-dub, about 55 beats a minute */
+		int32_t ph = (int32_t)(t % 1100);
+
+		*level = (uint8_t)(25 + MAX(pulse(ph, 230), pulse(ph - 220, 150)));
+		break;
+	}
 	default:
 		break;
 	}
@@ -280,7 +543,15 @@ static uint8_t out(uint8_t c, uint8_t level, uint8_t bri)
 static bool render(int64_t now)
 {
 	struct shown s = shown_at(now);
-	uint32_t t = (uint32_t)(now - fx_start);
+	/* A paused clock (no frames while idle) resumes without a jump. */
+	uint32_t dt = (uint32_t)MIN(now - last_frame, 200);
+
+	last_frame = now;
+	fx_t += dt * app_cfg.led_speed / 100;
+	effect_frame();
+	if (state.effect == FX_SUNSET && state.on && fx_t >= DAWN_MS) {
+		sunset_done = true;
+	}
 
 	for (size_t i = 0; i < STRIP_LEN; i++) {
 		struct led_rgb c;
@@ -290,7 +561,7 @@ static bool render(int64_t now)
 			pixels[i] = (struct led_rgb){0};
 			continue;
 		}
-		effect_pixel(i, t, &s, &c, &level);
+		effect_pixel(app_cfg.led_reverse ? N - 1 - i : i, fx_t, &s, &c, &level);
 		pixels[i] = (struct led_rgb){
 			.r = out(c.r, level, s.bri),
 			.g = out(c.g, level, s.bri),
@@ -309,8 +580,19 @@ static void tick_handler(struct k_work *work)
 {
 	k_mutex_lock(&lock, K_FOREVER);
 	bool more = render(k_uptime_get());
+	bool off = sunset_done;
 
+	sunset_done = false;
 	k_mutex_unlock(&lock);
+	if (off) {
+		/* Sunset ran its course: off, so Home Assistant shows it. */
+		struct led_state s = led_get();
+
+		s.on = false;
+		led_set_fade(&s, 0);
+		mqtt_ha_state_changed();
+		return;
+	}
 	if (more) {
 		k_work_reschedule(&tick, K_MSEC(TICK_MS));
 	}
@@ -348,9 +630,12 @@ int led_set_fade(const struct led_state *s, uint32_t transition_ms)
 
 	k_mutex_lock(&lock, K_FOREVER);
 	from = shown_at(now);
-	if (s->effect != state.effect) {
-		fx_start = now;
-		memset(heat, 0, sizeof(heat));
+	/* A new effect, or turning on, starts the effect over (Sunrise from dark). */
+	if (s->effect != state.effect || (s->on && !state.on)) {
+		fx_reset();
+	}
+	if (!fading(now) && !(state.effect != FX_NONE && to.bri > 0)) {
+		last_frame = now; /* no frames ran: don't count the idle time */
 	}
 	state = *s;
 	if (state.effect >= FX_COUNT) {
@@ -398,6 +683,29 @@ int led_set_count(uint16_t n)
 	return settings_save_one("app/led_count", val, strlen(val));
 }
 
+int led_set_speed(uint16_t pct)
+{
+	char val[6];
+
+	pct = CLAMP(pct, LED_SPEED_MIN, LED_SPEED_MAX);
+	snprintf(val, sizeof(val), "%u", pct);
+	k_mutex_lock(&lock, K_FOREVER);
+	app_cfg.led_speed = pct;
+	k_mutex_unlock(&lock);
+	mqtt_ha_fx_changed();
+	return settings_save_one("app/fx_speed", val, strlen(val));
+}
+
+int led_set_reverse(bool reverse)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	app_cfg.led_reverse = reverse;
+	k_mutex_unlock(&lock);
+	k_work_reschedule(&tick, K_NO_WAIT);
+	mqtt_ha_fx_changed();
+	return settings_save_one("app/fx_reverse", reverse ? "1" : "0", 1);
+}
+
 int led_effect_count(void)
 {
 	return FX_COUNT;
@@ -434,7 +742,8 @@ int led_set_max_pct(uint8_t pct)
 
 /*
  * Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] |
- * max [1-100] | fade [ms] | boot [off|on|last]. Without [ms] changes use the default fade.
+ * max [1-100] | speed [10-400] | reverse [on|off] | count [1-300] | fade [ms] |
+ * boot [off|on|last]. Without [ms] changes use the default fade.
  */
 static int cmd_on_off(const struct shell *sh, size_t argc, char **argv)
 {
@@ -508,6 +817,46 @@ static int cmd_max(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_speed(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc == 2) {
+		unsigned long n = strtoul(argv[1], NULL, 0);
+
+		if (n < LED_SPEED_MIN || n > LED_SPEED_MAX) {
+			shell_error(sh, "%d-%d", LED_SPEED_MIN, LED_SPEED_MAX);
+			return -EINVAL;
+		}
+		int rc = led_set_speed((uint16_t)n);
+
+		if (rc) {
+			shell_error(sh, "failed: %d", rc);
+			return rc;
+		}
+	}
+	shell_print(sh, "effect speed %u%%", app_cfg.led_speed);
+	return 0;
+}
+
+static int cmd_reverse(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc == 2) {
+		bool on = !strcmp(argv[1], "on");
+
+		if (!on && strcmp(argv[1], "off")) {
+			shell_error(sh, "use on or off");
+			return -EINVAL;
+		}
+		int rc = led_set_reverse(on);
+
+		if (rc) {
+			shell_error(sh, "failed: %d", rc);
+			return rc;
+		}
+	}
+	shell_print(sh, "reverse %s", app_cfg.led_reverse ? "on" : "off");
+	return 0;
+}
+
 static int cmd_count(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc == 2) {
@@ -569,6 +918,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD_ARG(bri, NULL, "Set brightness: bri <0-255>", cmd_bri, 2, 0),
 	SHELL_CMD_ARG(fx, NULL, "Effects: fx [name]", cmd_fx, 1, 1),
 	SHELL_CMD_ARG(max, NULL, "Output cap, stored: max [1-100]", cmd_max, 1, 1),
+	SHELL_CMD_ARG(speed, NULL, "Effect speed, stored: speed [10-400 %]", cmd_speed, 1, 1),
+	SHELL_CMD_ARG(reverse, NULL, "Effects run backwards, stored: reverse [on|off]",
+		      cmd_reverse, 1, 1),
 	SHELL_CMD_ARG(count, NULL, "Number of LEDs, stored: count [1-300]", cmd_count, 1, 1),
 	SHELL_CMD_ARG(fade, NULL, "Default fade, stored: fade [0-60000 ms]", cmd_fade, 1, 1),
 	SHELL_CMD_ARG(boot, NULL, "State at power-on, stored: boot [off|on|last]", cmd_boot, 1, 1),

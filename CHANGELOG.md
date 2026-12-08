@@ -5,14 +5,25 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-08
+
 ### Added
 
+- 14 effects, appended to the list (stored effect indices keep their meaning): Comet,
+  Theater, Scanner, Wipe, Meteor rain, Color cycle, Aurora, Gradient, Lava, Sunrise (10 min
+  to warm white), Sunset (10 min down, then off), Police, Sparkle, Heartbeat.
+- Effect speed (`app/fx_speed`, 10-400 %) and effect reverse (`app/fx_reverse`): Home
+  Assistant number and switch (`zled/<id>/fx/speed`, `zled/<id>/fx/reverse`), configuration
+  page (Light tab), shell `led speed`, `led reverse`.
 - Project docs: `CLAUDE.md`, `docs/` (architecture overview, ADR-0001..0005, development
   guide, product and history topics, SPEC-0001 production readiness with ISSUE-0001..0005),
   `SECURITY.md`, `.editorconfig`, `scripts/console.py`, `scripts/web_form.py`.
 
 ### Changed
 
+- Effects run on their own clock scaled by the speed; turning the light on restarts the
+  effect (Sunrise starts from dark).
+- MQTT buffers enlarged for the longer effect list.
 - CI: GitHub Actions pinned to commit SHAs; Dependabot keeps them current.
 
 ## [0.12.1] - 2026-12-08

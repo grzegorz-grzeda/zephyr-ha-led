@@ -44,6 +44,15 @@ config APP_LED_TRANSITION_MS
 	  An explicit transition, 0 included, wins.
 	  Runtime: settings key app/fade_ms or shell `led fade <ms>`.
 
+config APP_LED_FX_SPEED
+	int "Default effect speed in percent"
+	range 10 400
+	default 100
+	help
+	  Scales the clock of every effect; Sunrise and Sunset take 10 min at 100 %.
+	  Runtime: settings key app/fx_speed, shell `led speed <pct>`, Home
+	  Assistant (Effect speed) or the configuration page.
+
 config APP_FW_URL
 	string "Default HTTP FOTA image URL"
 	default "http://homeassistant.local:8123/local/zled/zephyr-ha-led.signed.bin"

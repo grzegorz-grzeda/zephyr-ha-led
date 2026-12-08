@@ -286,6 +286,12 @@ static void render_form(const char *msg)
 		"1 = the LED on the board. A strip on GPIO22: its length.");
 	out_num("Default fade (ms)", "fade_ms", app_cfg.led_fade_ms, 0, 60000,
 		"When a command gives no transition.");
+	out_num("Effect speed (%)", "fx_speed", app_cfg.led_speed, LED_SPEED_MIN, LED_SPEED_MAX,
+		"100 = normal. Sunrise and Sunset take 10 min at 100 %.");
+	out("<label>Effect direction<select name=fx_reverse>"
+	    "<option value=0%s>From the start</option><option value=1%s>From the end</option>"
+	    "</select></label>",
+	    app_cfg.led_reverse ? "" : " selected", app_cfg.led_reverse ? " selected" : "");
 	out_policy("At power-on", "led_boot", app_cfg.led_boot);
 	out("</div>");
 
@@ -443,6 +449,9 @@ static const char *validate(void)
 	CHECK(num_ok(field("max_bri"), 1, 100) ? NULL : "1-100", "Maximum output");
 	CHECK(num_ok(field("fade_ms"), 0, 60000) ? NULL : "0-60000", "Default fade");
 	CHECK(num_ok(field("led_count"), 1, LED_COUNT_MAX) ? NULL : "1-300", "Number of LEDs");
+	CHECK(num_ok(field("fx_speed"), LED_SPEED_MIN, LED_SPEED_MAX) ? NULL : "10-400",
+	      "Effect speed");
+	CHECK(num_ok(field("fx_reverse"), 0, 1) ? NULL : "invalid", "Effect direction");
 	CHECK(field("led_boot") && boot_policy_parse(field("led_boot")) >= 0 ? NULL : "invalid",
 	      "Light at power-on");
 	for (int i = 0; i < relay_count(); i++) {
@@ -485,7 +494,8 @@ static int save_wifi(void)
 static int save_all(void)
 {
 	static const char *const plain[] = {"host", "port", "user", "prefix", "discovery",
-					    "max_bri", "fade_ms", "led_count", "led_boot", "fw_url"};
+					    "max_bri", "fade_ms", "led_count", "fx_speed", "fx_reverse",
+					    "led_boot", "fw_url"};
 	int rc = save_wifi();
 
 	for (size_t i = 0; i < ARRAY_SIZE(plain) && !rc; i++) {
