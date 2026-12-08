@@ -10,7 +10,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 
 | Feature | How |
 |---|---|
-| Bootloader | MCUboot via sysbuild (swap using offset), **default development key** |
+| Bootloader | MCUboot via sysbuild (swap using offset), downgrade prevention, **default development key** |
 | Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
 | Names | DNS from DHCP, `.local` via mDNS resolver; device answers as `zled-<mac>.local` |
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
@@ -22,6 +22,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Updates | HA update entity: installed version vs. the latest GitHub release, **Install** downloads it over HTTP from HA; HA Restart button |
 | LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
+| CI/CD | GitHub Actions: build on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag`, `fota` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
@@ -30,14 +31,37 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 
 ## Build and flash
 
-From a Zephyr workspace (`west init` + `west update`, Zephyr SDK installed):
+The repo is a west manifest (`west.yml`) pinning the Zephyr commit it's tested against.
+Fresh workspace (Zephyr SDK with the `riscv64-zephyr-elf` toolchain installed):
 
 ```sh
-cd ~/zephyrproject
-git clone https://github.com/grzegorz-grzeda/zephyr-ha-led apps/zephyr-ha-led
-west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build
-west flash -d apps/zephyr-ha-led/build --esp-device /dev/ttyACM0
+mkdir zled-ws && cd zled-ws
+git clone https://github.com/grzegorz-grzeda/zephyr-ha-led
+west init -l zephyr-ha-led && west update && west blobs fetch hal_espressif
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild zephyr-ha-led -d build
+west flash -d build --esp-device /dev/ttyACM0
 ```
+
+It also builds inside an existing Zephyr workspace (e.g. as `apps/zephyr-ha-led`) at a
+close enough Zephyr revision.
+
+Or take a release: `zephyr-ha-led-v*.signed.bin` for FOTA, `mcuboot-v*.bin` for USB at 0x0.
+
+### Releases (CI/CD)
+
+`.github/workflows/build.yml` builds on every push and pull request. A `vX.Y.Z` tag must
+match `VERSION`; CI then builds, makes an SPDX SBOM (`west spdx`) and publishes a GitHub
+release with the signed app, MCUboot, the SBOM, `SHA256SUMS` and the tag's CHANGELOG
+section as notes. To release: bump `VERSION`, add the CHANGELOG section, commit, then
+`git tag vX.Y.Z && git push --tags`. Images are signed with the development key in CI too.
+
+### No downgrades
+
+MCUboot is built with `MCUBOOT_DOWNGRADE_PREVENTION` (`sysbuild/mcuboot.conf`): it erases an
+image in slot 1 older than the running one and keeps booting the current image. Same
+version passes (re-install); reverting a failed test boot still works. HTTP FOTA checks the
+version in the image header first and refuses older images without a reboot. The bootloader
+changes only over USB (`west flash`): FOTA updates the app, not MCUboot.
 
 The UART console is on the CH343 USB port, 115200 baud.
 

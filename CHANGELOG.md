@@ -3,6 +3,17 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.9.0] - 2026-12-08
+
+### Added
+
+- MCUboot downgrade prevention: an image older than the running one is erased from slot 1.
+  Needs the new bootloader, flashed over USB once.
+- HTTP FOTA reads the image header and refuses older versions before writing.
+- CI/CD (GitHub Actions): build on push and PR; tag `v*` publishes a release with the signed
+  app, MCUboot, an SPDX SBOM and `SHA256SUMS`.
+- `west.yml`: the repo is a west manifest pinning Zephyr (`decee24b4fb`).
+
 ## [0.8.0] - 2026-12-08
 
 ### Added

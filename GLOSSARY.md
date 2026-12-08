@@ -16,3 +16,5 @@
 - **Factory reset**: erasing the settings partition (Wi-Fi, MQTT, saved state) with a 10 s BOOT hold.
 - **Image confirmation**: marking a new MCUboot image permanent; done after the first MQTT connection.
 - **Task watchdog**: per-task deadlines (system work queue, MQTT thread) that reboot the device when missed.
+- **Downgrade prevention**: MCUboot refuses an image with a lower version than the running one.
+- **SBOM**: software bill of materials, SPDX files from `west spdx`, attached to each release.
