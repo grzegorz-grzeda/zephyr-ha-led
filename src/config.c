@@ -98,6 +98,14 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_user, sizeof(app_cfg.mqtt_user));
 	} else if (!strcmp(key, "pass")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_pass, sizeof(app_cfg.mqtt_pass));
+	} else if (!strcmp(key, "admin")) {
+		char pass[64];
+		int rc = read_str(len, read_cb, cb_arg, pass, sizeof(pass));
+
+		if (rc == 0) {
+			web_set_admin(pass);
+		}
+		return rc;
 	} else if (!strcmp(key, "prefix")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.topic_prefix,
 				sizeof(app_cfg.topic_prefix));

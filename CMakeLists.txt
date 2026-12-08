@@ -15,4 +15,11 @@ target_sources(app PRIVATE
 	src/button.c
 	src/health.c
 	src/fota.c
+	src/provision.c
+	src/web.c
 )
+
+# HTTP server resources live in an iterable section per service.
+zephyr_linker_sources(SECTIONS sections-rom.ld)
+zephyr_linker_section(NAME http_resource_desc_zled_http
+	KVMA RAM_REGION GROUP RODATA_REGION)

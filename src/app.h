@@ -96,6 +96,14 @@ void health_image_ok(void); /* confirm a new image: it reached the broker */
 
 void wifi_start(void);
 
+/* Setup mode (provision.c): open AP + captive portal when no Wi-Fi is stored. */
+int provision_start(void);
+bool provision_active(void);
+
+/* Configuration page (web.c). */
+int web_start(void);
+void web_set_admin(const char *pass); /* from settings app/admin */
+
 void mqtt_ha_start(void);
 /* Tell the MQTT side the LED changed locally (shell), so it republishes. */
 void mqtt_ha_state_changed(void);

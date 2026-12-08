@@ -3,7 +3,17 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.10.0] - 2026-12-08
+
+### Added
+
+- Setup mode: with no Wi-Fi network stored (first boot, factory reset) the device opens an open
+  access point `zled-<id>` with DHCP and a catch-all DNS; phones show the configuration page as
+  a captive portal. Reboots and tries again after 15 min without a saved configuration.
+- Configuration page on port 80 with every setting (Wi-Fi, MQTT, light, relays, firmware URL).
+  Passwords are write-only; values are checked before anything is stored; saving restarts.
+- Admin password (`app/admin`, HTTP Basic, user `admin`) guards the page on the home network;
+  the page is off until one is set. Shell: `web`, `web pass <password>`, `web setup`.
 
 ### Changed
 

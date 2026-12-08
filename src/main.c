@@ -23,6 +23,7 @@ int main(void)
 	relay_init();
 	button_init();
 	wifi_start();
+	web_start();
 	mqtt_ha_start();
 	return 0;
 }

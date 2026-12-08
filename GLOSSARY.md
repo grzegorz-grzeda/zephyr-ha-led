@@ -13,8 +13,11 @@
 - **Boot policy**: what an output does at power-on: `off`, `on` or `last` (as before the reboot).
 - **Diagnostics**: link and health values (RSSI, IP, uptime, reset cause) shown as HA diagnostic sensors.
 - **Auto-off**: a relay's stored timer; switched on, it turns itself off after this many seconds.
-- **Factory reset**: erasing the settings partition (Wi-Fi, MQTT, saved state) with a 10 s BOOT hold.
+- **Factory reset**: erasing the settings partition (Wi-Fi, MQTT, admin password, saved state) with a 10 s BOOT hold; the device then starts in setup mode.
 - **Image confirmation**: marking a new MCUboot image permanent; done after the first MQTT connection.
 - **Task watchdog**: per-task deadlines (system work queue, MQTT thread) that reboot the device when missed.
 - **Downgrade prevention**: MCUboot refuses an image with a lower version than the running one.
 - **SBOM**: software bill of materials, SPDX files from `west spdx`, attached to each release.
+- **Setup mode**: open access point `zled-<id>` with DHCP and a catch-all DNS, so the configuration page opens as a captive portal; entered when no Wi-Fi network is stored.
+- **Configuration page**: the device's web page (port 80) with every setting; open on the setup AP, behind the admin password on the home network.
+- **Admin password**: the configuration page's password (`app/admin`, user `admin`, HTTP Basic); the page is off until it is set.

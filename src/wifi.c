@@ -26,7 +26,8 @@ static void connect_handler(struct k_work *work)
 	struct net_if *iface = net_if_get_wifi_sta();
 
 	if (wifi_credentials_is_empty()) {
-		LOG_INF("no stored network; add one: wifi cred add -s <ssid> -k 1 -p <pass>");
+		LOG_INF("no stored network: setup mode (or shell: wifi cred add ...)");
+		provision_start();
 		return;
 	}
 	if (net_mgmt(NET_REQUEST_WIFI_CONNECT_STORED, iface, NULL, 0)) {

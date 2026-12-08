@@ -11,6 +11,8 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Feature | How |
 |---|---|
 | Bootloader | MCUboot via sysbuild (swap using offset), downgrade prevention, **default development key** |
+| Setup | No Wi-Fi stored (first boot, factory reset): open AP `zled-<id>` with a captive portal; the configuration page sets Wi-Fi, MQTT and the rest |
+| Web page | All settings on `http://zled-<mac>.local/`, admin password (HTTP Basic), passwords write-only |
 | Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
 | Names | DNS from DHCP, `.local` via mDNS resolver; device answers as `zled-<mac>.local` |
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
@@ -23,11 +25,11 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
 | CI/CD | GitHub Actions: build on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
-| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag`, `fota` |
+| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag`, `fota`, `web` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
 > **Not for production.** Images are signed with MCUboot's public development key, SMP
-> is unauthenticated and MQTT is plain TCP. Anyone on your network can flash the device.
+> is unauthenticated, MQTT and the configuration page are plain TCP/HTTP. Anyone on your network can flash the device.
 
 ## Build and flash
 
@@ -64,6 +66,32 @@ version in the image header first and refuses older images without a reboot. The
 changes only over USB (`west flash`): FOTA updates the app, not MCUboot.
 
 The UART console is on the CH343 USB port, 115200 baud.
+
+## Setup (phone or laptop)
+
+With no Wi-Fi network stored (first boot, factory reset) the device opens an **open**
+access point `zled-<last 6 of the device ID>`:
+
+1. Join it; the phone shows the configuration page (captive portal). If it does not,
+   open `http://192.168.4.1/`.
+2. Fill in your Wi-Fi network and password, the MQTT broker and an **admin password**
+   (at least 8 characters; it protects the page later), then **Save and restart**.
+3. The device joins your network. Without a saved configuration it reboots after 15 min
+   and opens the access point again.
+
+The access point is open, so anyone nearby can configure the device while it is up: set it
+up right away. Only clients on the access point get the page without a password.
+
+## Configuration page
+
+On your network the same page is at `http://zled-<mac>.local/` (or the device's address),
+user `admin` and the admin password. It shows every setting below; passwords are never
+shown, an empty password field keeps the stored one. Saving checks all values first,
+stores them and restarts the device.
+
+The page is off until an admin password exists: set one in setup mode or in the shell with
+`web pass <password>`. `web setup` opens the setup access point without erasing anything.
+HTTP is plain text: the password crosses your LAN unencrypted.
 
 ## Configure (shell)
 
@@ -130,7 +158,7 @@ One-shot: `relay 2 on 600` switches relay 2 on for 10 minutes, whatever its auto
 | Press | Action |
 |---|---|
 | short (< 1 s) | toggle the light |
-| hold 10 s | factory reset: the light turns red, the settings partition (Wi-Fi, MQTT, saved state) is erased, reboot |
+| hold 10 s | factory reset: the light turns red, the settings partition (Wi-Fi, MQTT, admin password, saved state) is erased, reboot into setup mode |
 
 ### Watchdog
 
