@@ -3,6 +3,13 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- README: FOTA troubleshooting. Failed uploads come from Wi-Fi drops at weak RSSI, not
+  from buffers. Use `--mtu 512` as a fallback.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

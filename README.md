@@ -124,9 +124,13 @@ smpmgr --ip zled-<id>.local image state-write <hash>  # mark for test
 smpmgr --ip zled-<id>.local os reset
 ```
 
-A full upload takes about 15 s. If a chunk times out, run `image upload` again. Uploads
-need a decent Wi-Fi link: at about -88 dBm the AP dropped the device mid-upload (`wifi status`
-shows the RSSI); flash over USB then.
+A full upload takes 15–30 s. If it stops part-way, run `image upload` again; `--mtu 512`
+sends smaller chunks and is a good fallback.
+
+Failed uploads come from the Wi-Fi link, not from the device's buffers. At -77 dBm the AP
+occasionally dropped the device mid-upload, and at -88 dBm it happened every time.
+`wifi status` shows the RSSI. While the link is down, MQTT logs `ENOBUFS` (-105) and SMP goes
+quiet for up to a minute until Wi-Fi reconnects. Aim for -70 dBm or better, or flash over USB.
 
 MCUboot swaps to the new image; the app confirms itself on boot. If it never boots far
 enough to confirm, the next reset reverts to the old one.
