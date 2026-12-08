@@ -93,6 +93,9 @@ stores them and restarts the device.
 The page is off until an admin password exists: set one in setup mode or in the shell with
 `web pass <password>`. `web setup` opens the setup access point without erasing anything.
 HTTP is plain text: the password crosses your LAN unencrypted.
+Saving only works from the page itself (a per-boot token and an `Origin` check stop other
+web sites from posting it through your logged-in browser), and five wrong passwords pause
+logins for a minute.
 
 ## Configure (shell)
 

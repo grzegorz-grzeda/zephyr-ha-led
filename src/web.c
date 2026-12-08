@@ -18,6 +18,7 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/net/wifi_credentials.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/random/random.h>
 #include <zephyr/sys/base64.h>
 #include <zephyr/sys/reboot.h>
 
@@ -30,6 +31,12 @@ LOG_MODULE_REGISTER(web, LOG_LEVEL_INF);
 #define BODY_MAX      1536
 #define PAGE_MAX      12288
 #define AP_URL        "http://192.168.4.1/"
+#define FAIL_MAX      5            /* wrong logins in a row before a pause */
+#define FAIL_PAUSE_MS (60 * 1000)
+
+/* Per-boot token in the form: another site cannot read it, so it cannot post a
+ * working form with the browser's stored login (CSRF). */
+static char csrf[33];
 
 static char admin_pass[64];
 
@@ -219,7 +226,7 @@ static void render_form(const char *msg)
 	page_len = 0;
 	out_head(title);
 	out_tab_css();
-	out("<form method=post action=/save>");
+	out("<form method=post action=/save><input type=hidden name=csrf value=%s>", csrf);
 	for (size_t i = 0; i < ARRAY_SIZE(tabs); i++) {
 		out("<input type=radio name=_t id=t%u%s>", (unsigned)i, (int)i == first ? " checked" : "");
 	}
@@ -507,6 +514,46 @@ static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot_handler);
 /* ---- access ---- */
 
 HTTP_SERVER_REGISTER_HEADER_CAPTURE(capture_auth, "Authorization");
+HTTP_SERVER_REGISTER_HEADER_CAPTURE(capture_host, "Host");
+HTTP_SERVER_REGISTER_HEADER_CAPTURE(capture_origin, "Origin");
+HTTP_SERVER_REGISTER_HEADER_CAPTURE(capture_referer, "Referer");
+
+static const char *header(const struct http_request_ctx *req, const char *name)
+{
+	for (size_t i = 0; i < req->header_count; i++) {
+		if (!strcasecmp(req->headers[i].name, name)) {
+			return req->headers[i].value;
+		}
+	}
+	return NULL;
+}
+
+/* A browser's POST names the page it came from (Origin, else Referer): it must
+ * be this device as the browser addressed it (Host). Clients that send neither,
+ * such as curl, are not browsers carrying someone's stored login. */
+static bool same_origin(const struct http_request_ctx *req)
+{
+	const char *host = header(req, "Host");
+	const char *from = header(req, "Origin");
+	size_t n;
+
+	if (req->headers_status == HTTP_HEADER_STATUS_DROPPED) {
+		return false;
+	}
+	from = from ? from : header(req, "Referer");
+	if (!from) {
+		return true;
+	}
+	if (!host || strncasecmp(from, "http://", 7)) {
+		return false;
+	}
+	from += 7;
+	n = strcspn(from, "/");
+	return n == strlen(host) && !strncasecmp(from, host, n);
+}
+
+static int fail_count;
+static int64_t fail_until;
 
 /* Constant-time compare, so the time taken says nothing about the password. */
 static bool equal(const char *a, const char *b)
@@ -520,7 +567,7 @@ static bool equal(const char *a, const char *b)
 	return !diff;
 }
 
-enum access { ACCESS_OK, ACCESS_ASK, ACCESS_OFF };
+enum access { ACCESS_OK, ACCESS_ASK, ACCESS_OFF, ACCESS_PAUSED };
 
 /* A client on the setup AP (192.168.4.0/24), not on the home network. */
 static bool from_setup_ap(struct http_client_ctx *client)
@@ -545,6 +592,9 @@ static enum access check_access(struct http_client_ctx *client,
 	if (!admin_pass[0]) {
 		return ACCESS_OFF;
 	}
+	if (k_uptime_get() < fail_until) {
+		return ACCESS_PAUSED; /* too many wrong passwords: no guessing */
+	}
 	for (size_t i = 0; i < req->header_count; i++) {
 		const char *v = req->headers[i].value;
 		char cred[128];
@@ -564,7 +614,17 @@ static enum access check_access(struct http_client_ctx *client,
 			bool ok = equal(cred, ADMIN_USER) & equal(colon + 1, admin_pass);
 
 			memset(cred, 0, sizeof(cred));
-			return ok ? ACCESS_OK : ACCESS_ASK;
+			if (ok) {
+				fail_count = 0;
+				return ACCESS_OK;
+			}
+			if (++fail_count >= FAIL_MAX) {
+				fail_count = 0;
+				fail_until = k_uptime_get() + FAIL_PAUSE_MS;
+				LOG_WRN("%d wrong logins: page paused for %d s", FAIL_MAX,
+					FAIL_PAUSE_MS / 1000);
+			}
+			return ACCESS_ASK;
 		}
 	}
 	return ACCESS_ASK;
@@ -589,6 +649,10 @@ static bool deny(enum access a, struct http_response_ctx *rsp)
 		rsp->header_count = ARRAY_SIZE(ask_hdr);
 		rsp->body = "Login required\n";
 		rsp->body_len = strlen(rsp->body);
+	} else if (a == ACCESS_PAUSED) {
+		rsp->status = HTTP_429_TOO_MANY_REQUESTS;
+		rsp->body = "Too many wrong passwords, try again in a minute\n";
+		rsp->body_len = strlen(rsp->body);
 	} else {
 		rsp->status = HTTP_403_FORBIDDEN;
 		rsp->body = off;
@@ -603,7 +667,17 @@ static void send_page(struct http_response_ctx *rsp, enum http_status status)
 	if (page_len >= sizeof(page) - 1) {
 		LOG_WRN("page truncated, raise PAGE_MAX");
 	}
+	/* No framing (clickjacking), no caching of a page with settings. */
+	static const struct http_header page_hdr[] = {
+		{.name = "X-Frame-Options", .value = "DENY"},
+		{.name = "Content-Security-Policy", .value = "frame-ancestors 'none'"},
+		{.name = "Cache-Control", .value = "no-store"},
+		{.name = "Referrer-Policy", .value = "same-origin"},
+	};
+
 	rsp->status = status;
+	rsp->headers = page_hdr;
+	rsp->header_count = ARRAY_SIZE(page_hdr);
 	rsp->body = page;
 	rsp->body_len = page_len;
 	rsp->final_chunk = true;
@@ -630,7 +704,7 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 	static char body[BODY_MAX + 1];
 	static size_t len;
 	static enum access access;
-	static bool started;
+	static bool started, cross_site;
 	const char *err;
 
 	if (status == HTTP_SERVER_TRANSACTION_ABORTED ||
@@ -640,7 +714,9 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 		return 0;
 	}
 	if (!started) {
-		access = check_access(client, req); /* headers come with the first piece only */
+		/* Headers come with the first piece only. */
+		access = check_access(client, req);
+		cross_site = !same_origin(req);
 		started = true;
 	}
 	if (len + req->data_len > BODY_MAX) {
@@ -666,6 +742,14 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 	body[len] = '\0';
 	len = 0;
 	parse_form(body);
+	if (cross_site || !csrf[0] || !field("csrf") || !equal(field("csrf"), csrf)) {
+		memset(body, 0, sizeof(body));
+		LOG_WRN("save refused: %s", cross_site ? "posted from another site" : "stale form");
+		render_form("Not saved: the form is old or came from another site. "
+			    "Check the values and save again.");
+		send_page(rsp, HTTP_403_FORBIDDEN);
+		return 0;
+	}
 	err = validate();
 	if (!err && save_all()) {
 		err = "storing failed, nothing restarted";
@@ -731,7 +815,17 @@ HTTP_RESOURCE_DEFINE(save_res, zled_http, "/save", &save_detail);
 
 int web_start(void)
 {
-	int rc = http_server_start();
+	uint8_t rnd[16];
+	int rc = sys_csrand_get(rnd, sizeof(rnd));
+
+	for (size_t i = 0; i < sizeof(rnd); i++) {
+		snprintf(&csrf[2 * i], 3, "%02x", rnd[i]);
+	}
+	if (rc) {
+		LOG_ERR("no random token (%d): saving is off", rc);
+		csrf[0] = '\0'; /* the save check refuses an empty token */
+	}
+	rc = http_server_start();
 
 	if (rc) {
 		LOG_ERR("http server: %d", rc);

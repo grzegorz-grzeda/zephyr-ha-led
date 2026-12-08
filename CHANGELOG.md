@@ -3,6 +3,16 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.11.1] - 2026-12-08
+
+### Security
+
+- Configuration page: saving needs the per-boot token from the form and, from a browser, an
+  `Origin`/`Referer` that is the device itself, so another web site cannot change settings
+  through a browser that is logged in (CSRF).
+- Five wrong admin passwords pause logins for a minute.
+- Page responses forbid framing (clickjacking) and caching.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added
