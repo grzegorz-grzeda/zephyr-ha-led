@@ -28,7 +28,7 @@ LOG_MODULE_REGISTER(web, LOG_LEVEL_INF);
 #define ADMIN_USER    "admin"
 #define PASS_MIN      8
 #define BODY_MAX      1536
-#define PAGE_MAX      8192
+#define PAGE_MAX      12288
 #define AP_URL        "http://192.168.4.1/"
 
 static char admin_pass[64];
@@ -71,23 +71,40 @@ static void out_esc(const char *s)
 	}
 }
 
-static void out_text(const char *label, const char *name, const char *val, int max)
+static void out_hint(const char *hint)
+{
+	if (hint) {
+		out("<small>%s</small>", hint);
+	}
+}
+
+static void out_text(const char *label, const char *name, const char *val, int max,
+		     const char *hint)
 {
 	out("<label>%s<input name=%s maxlength=%d value=\"", label, name, max);
 	out_esc(val);
-	out("\"></label>");
+	out("\">");
+	out_hint(hint);
+	out("</label>");
 }
 
-static void out_num(const char *label, const char *name, uint32_t val, uint32_t min, uint32_t max)
+static void out_num(const char *label, const char *name, uint32_t val, uint32_t min, uint32_t max,
+		    const char *hint)
 {
-	out("<label>%s<input type=number name=%s min=%u max=%u value=%u></label>", label, name,
-	    min, max, val);
+	out("<label>%s<input type=number name=%s min=%u max=%u value=%u>", label, name, min, max,
+	    val);
+	out_hint(hint);
+	out("</label>");
 }
 
-static void out_pass(const char *label, const char *name, bool set, int max, bool required)
+static void out_pass(const char *label, const char *name, bool set, int max, bool required,
+		     const char *hint)
 {
-	out("<label>%s<input type=password name=%s maxlength=%d placeholder=\"%s\"%s></label>",
-	    label, name, max, set ? "unchanged" : "not set", required ? " required" : "");
+	out("<label>%s<input type=password name=%s maxlength=%d autocomplete=new-password "
+	    "placeholder=\"%s\"%s>",
+	    label, name, max, set ? "•••••• unchanged" : "not set", required ? " required" : "");
+	out_hint(hint);
+	out("</label>");
 }
 
 static void out_policy(const char *label, const char *name, uint8_t cur)
@@ -114,73 +131,195 @@ static void current_ssid(char *dst)
 	wifi_credentials_for_each_ssid(ssid_cb, dst);
 }
 
-static void render_form(const char *msg)
-{
-	char ssid[WIFI_SSID_MAX_LEN + 1];
-	bool setup = provision_active();
+/* Light/dark theme, tabs from radio buttons (no script needed to switch). */
+static const char style[] =
+	"<style>"
+	":root{--bg:#f3f4f7;--card:#fff;--fg:#1d2330;--mut:#6b7280;--line:#dfe2e8;"
+	"--acc:#e0731d;--acc2:#fff3e8;--bad:#c62828;--badbg:#fdecea}"
+	"@media(prefers-color-scheme:dark){:root{--bg:#111318;--card:#1b1e25;--fg:#e8eaef;"
+	"--mut:#9aa1ad;--line:#2c313b;--acc:#ff9a42;--acc2:#2a2118;--badbg:#3a1d1d;--bad:#ff8a80}}"
+	"*{box-sizing:border-box}"
+	"body{margin:0;background:var(--bg);color:var(--fg);"
+	"font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
+	"header{background:linear-gradient(135deg,#e0731d,#c2410c);color:#fff;padding:1.2em 1em}"
+	"header h1{margin:0;font-size:1.35em}header p{margin:.2em 0 0;opacity:.85;font-size:.9em}"
+	".w{max-width:40em;margin:auto;padding:0 1em}"
+	"nav{display:flex;gap:.4em;overflow-x:auto;padding:.9em 0 .3em;scrollbar-width:none}"
+	"nav label{flex:none;padding:.45em .95em;border-radius:999px;background:var(--card);"
+	"border:1px solid var(--line);color:var(--mut);cursor:pointer;font-size:.92em}"
+	"input[type=radio]{display:none}section{display:none}"
+	".c{background:var(--card);border:1px solid var(--line);border-radius:14px;"
+	"padding:1.1em 1.2em;margin:.7em 0;box-shadow:0 1px 3px #0000000d}"
+	".c h2{margin:0 0 .6em;font-size:1.05em}"
+	"form>label,.c label{display:block;margin:.8em 0;font-weight:500;font-size:.95em}"
+	"input:not([type=radio]),select{display:block;width:100%;margin-top:.3em;padding:.6em .7em;"
+	"border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg);"
+	"font:inherit}"
+	"input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}"
+	"small{display:block;color:var(--mut);font-weight:400;font-size:.84em;margin-top:.25em}"
+	".g{display:grid;grid-template-columns:1fr 1fr;gap:0 .8em}"
+	"table{width:100%;border-collapse:collapse}td{padding:.45em 0;border-bottom:1px solid "
+	"var(--line)}td:last-child{text-align:right;color:var(--mut)}tr:last-child td{border:0}"
+	".bar{display:inline-block;width:4em;height:.5em;border-radius:9px;background:var(--line);"
+	"margin-left:.5em;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;"
+	"background:var(--acc)}"
+	".m{background:var(--badbg);color:var(--bad);border-radius:10px;padding:.7em 1em;"
+	"margin-top:.9em}.ok{background:var(--acc2);color:var(--fg)}"
+	".s{position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 35%);"
+	"padding:1.2em 0 1em}"
+	"button{width:100%;padding:.85em;border:0;border-radius:11px;background:var(--acc);"
+	"color:#fff;font:600 1em system-ui,sans-serif;cursor:pointer}"
+	"</style>";
 
-	current_ssid(ssid);
-	page_len = 0;
+static void out_head(const char *title)
+{
 	out("<!DOCTYPE html><html><head><meta charset=utf-8>"
 	    "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
-	    "<title>zled %s</title><style>"
-	    "body{font-family:sans-serif;max-width:32em;margin:auto;padding:1em}"
-	    "fieldset{margin:1em 0;border:1px solid #ccc;border-radius:6px}"
-	    "label{display:block;margin:.5em 0}"
-	    "input,select{display:block;width:100%%;box-sizing:border-box;padding:.4em}"
-	    "button{padding:.6em 2em;font-size:1em}.e{color:#b00}"
-	    "</style></head><body><h1>zled %s</h1><p>Firmware %s%s</p>",
-	    app_device_id(), app_device_id(), APP_VERSION_STRING,
-	    setup ? ", setup mode" : "");
-	if (msg) {
-		out("<p class=e>");
-		out_esc(msg);
-		out("</p>");
-	}
-	out("<form method=post action=/save><fieldset><legend>Wi-Fi</legend>");
-	out_text("Network (SSID)", "ssid", ssid, WIFI_SSID_MAX_LEN);
-	out_pass("Password", "wpass", ssid[0], WIFI_PSK_MAX_LEN, false);
-	out("</fieldset><fieldset><legend>MQTT broker</legend>");
-	out_text("Host", "host", app_cfg.mqtt_host, sizeof(app_cfg.mqtt_host) - 1);
-	out_num("Port", "port", app_cfg.mqtt_port, 1, 65535);
-	out_text("User", "user", app_cfg.mqtt_user, sizeof(app_cfg.mqtt_user) - 1);
-	out_pass("Password", "mpass", app_cfg.mqtt_pass[0], sizeof(app_cfg.mqtt_pass) - 1, false);
-	out_text("Topic prefix", "prefix", app_cfg.topic_prefix, sizeof(app_cfg.topic_prefix) - 1);
-	out_text("Discovery prefix", "discovery", app_cfg.discovery_prefix,
-		 sizeof(app_cfg.discovery_prefix) - 1);
-	out("</fieldset><fieldset><legend>Light</legend>");
-	out_num("Maximum output (%)", "max_bri", app_cfg.led_max_pct, 1, 100);
-	out_num("Default fade (ms)", "fade_ms", app_cfg.led_fade_ms, 0, 60000);
-	out_policy("At power-on", "led_boot", app_cfg.led_boot);
-	out("</fieldset>");
-	for (int i = 0; i < relay_count(); i++) {
-		char name[24], label[32];
+	    "<title>%s</title>%s</head><body>",
+	    title, style);
+}
 
-		out("<fieldset><legend>Relay %d</legend>", i + 1);
+static const char *const tabs[] = {"Status", "Wi-Fi", "MQTT", "Light", "Relays", "Firmware",
+				   "Access"};
+
+static void out_tab_css(void)
+{
+	out("<style>");
+	for (size_t i = 0; i < ARRAY_SIZE(tabs); i++) {
+		out("%s#t%u:checked~.w #p%u", i ? "," : "", (unsigned)i, (unsigned)i);
+	}
+	out("{display:block}");
+	for (size_t i = 0; i < ARRAY_SIZE(tabs); i++) {
+		out("%s#t%u:checked~.w nav [for=t%u]", i ? "," : "", (unsigned)i, (unsigned)i);
+	}
+	out("{background:var(--acc);border-color:var(--acc);color:#fff}</style>");
+}
+
+static void section(int idx)
+{
+	out("%s<section id=p%d data-t=%d>", idx ? "</section>" : "", idx, idx);
+}
+
+static void render_form(const char *msg)
+{
+	char ssid[WIFI_SSID_MAX_LEN + 1], diag[192], title[32];
+	bool setup = provision_active();
+	/* A new device opens on Wi-Fi; an error keeps the user near the form. */
+	int first = setup ? 1 : 0;
+
+	current_ssid(ssid);
+	diag_json(diag, sizeof(diag));
+	/* The SSID is someone else's text: no "</script>" out of it. */
+	for (char *c = diag; *c; c++) {
+		if (*c == '<' || *c == '>') {
+			*c = ' ';
+		}
+	}
+	snprintf(title, sizeof(title), "zled %s", app_device_id());
+	page_len = 0;
+	out_head(title);
+	out_tab_css();
+	out("<form method=post action=/save>");
+	for (size_t i = 0; i < ARRAY_SIZE(tabs); i++) {
+		out("<input type=radio name=_t id=t%u%s>", (unsigned)i, (int)i == first ? " checked" : "");
+	}
+	out("<header><div class=w><h1>zled · %s</h1><p>Firmware %s%s</p></div></header><div class=w>",
+	    app_device_id(), APP_VERSION_STRING, setup ? " · setup mode" : "");
+	if (msg) {
+		out("<div class=m>");
+		out_esc(msg);
+		out("</div>");
+	}
+	out("<nav>");
+	for (size_t i = 0; i < ARRAY_SIZE(tabs); i++) {
+		out("<label for=t%u>%s</label>", (unsigned)i, tabs[i]);
+	}
+	out("</nav>");
+
+	section(0);
+	out("<div class=c><h2>Device</h2><table id=st></table></div>"
+	    "<script>function e(s){return String(s).replace(/[&<>\"']/g,function(c){"
+	    "return '&#'+c.charCodeAt(0)+';'})}var d=%s,u=d.uptime,r=Math.max(0,Math.min(100,2*(d.rssi+100))),"
+	    "R=[['Device ID','%s'],['Firmware','%s'],['Network',e(d.ssid||'—')],"
+	    "['Signal',d.ssid?d.rssi+' dBm<span class=bar><i style=width:'+r+'%%></i></span>':'—'],"
+	    "['Channel',d.channel||'—'],['Address',e(d.ip||'—')],"
+	    "['Uptime',(u>=86400?Math.floor(u/86400)+' d ':'')+(u>=3600?Math.floor(u%%86400/3600)"
+	    "+' h ':'')+Math.floor(u%%3600/60)+' min'+(u<3600?' '+u%%60+' s':'')],"
+	    "['Last reset',e(d.reset)]];"
+	    "document.getElementById('st').innerHTML=R.map(function(x){return '<tr><td>'+x[0]+"
+	    "'</td><td>'+x[1]+'</td></tr>'}).join('')</script>",
+	    diag, app_device_id(), APP_VERSION_STRING);
+
+	section(1);
+	out("<div class=c><h2>Wi-Fi network</h2>");
+	out_text("Network name (SSID)", "ssid", ssid, WIFI_SSID_MAX_LEN, NULL);
+	out_pass("Password", "wpass", ssid[0], WIFI_PSK_MAX_LEN, false,
+		 "WPA2, at least 8 characters. Empty: keep the stored one, or an open network.");
+	out("</div>");
+
+	section(2);
+	out("<div class=c><h2>MQTT broker</h2><div class=g>");
+	out_text("Host", "host", app_cfg.mqtt_host, sizeof(app_cfg.mqtt_host) - 1, NULL);
+	out_num("Port", "port", app_cfg.mqtt_port, 1, 65535, NULL);
+	out_text("User", "user", app_cfg.mqtt_user, sizeof(app_cfg.mqtt_user) - 1, NULL);
+	out_pass("Password", "mpass", app_cfg.mqtt_pass[0], sizeof(app_cfg.mqtt_pass) - 1, false,
+		 NULL);
+	out("</div></div><div class=c><h2>Topics</h2>");
+	out_text("Topic prefix", "prefix", app_cfg.topic_prefix, sizeof(app_cfg.topic_prefix) - 1,
+		 "The device ID is appended: prefix/<id>/…");
+	out_text("Home Assistant discovery prefix", "discovery", app_cfg.discovery_prefix,
+		 sizeof(app_cfg.discovery_prefix) - 1, NULL);
+	out("</div>");
+
+	section(3);
+	out("<div class=c><h2>Light</h2>");
+	out_num("Maximum output (%)", "max_bri", app_cfg.led_max_pct, 1, 100,
+		"Caps the LEDs; Home Assistant still shows 0-100 %.");
+	out_num("Default fade (ms)", "fade_ms", app_cfg.led_fade_ms, 0, 60000,
+		"When a command gives no transition.");
+	out_policy("At power-on", "led_boot", app_cfg.led_boot);
+	out("</div>");
+
+	section(4);
+	for (int i = 0; i < relay_count(); i++) {
+		char name[24];
+
+		out("<div class=c><h2>Relay %d</h2><div class=g>", i + 1);
 		snprintf(name, sizeof(name), "relay%d_boot", i + 1);
 		out_policy("At power-on", name, app_cfg.relay_boot[i]);
 		snprintf(name, sizeof(name), "relay%d_auto", i + 1);
-		snprintf(label, sizeof(label), "Auto-off (s, 0 = never)");
-		out_num(label, name, app_cfg.relay_auto_s[i], 0, 86400);
-		out("</fieldset>");
+		out_num("Auto-off (s)", name, app_cfg.relay_auto_s[i], 0, 86400, "0 = never");
+		out("</div></div>");
 	}
-	out("<fieldset><legend>Firmware update</legend>");
-	out_text("Image URL (http://)", "fw_url", app_cfg.fw_url, sizeof(app_cfg.fw_url) - 1);
-	out("</fieldset><fieldset><legend>This page</legend>");
-	out_pass("Admin password (user \"" ADMIN_USER "\", min. 8 characters)", "admin",
-		 admin_pass[0], sizeof(admin_pass) - 1, !admin_pass[0]);
-	out("</fieldset><button>Save and restart</button></form></body></html>");
+
+	section(5);
+	out("<div class=c><h2>Firmware update</h2>");
+	out_text("Image URL", "fw_url", app_cfg.fw_url, sizeof(app_cfg.fw_url) - 1,
+		 "Plain http://, e.g. Home Assistant's /local/. Used by Install in Home Assistant.");
+	out("</div>");
+
+	section(6);
+	out("<div class=c><h2>This page</h2>");
+	out_pass("Admin password", "admin", admin_pass[0], sizeof(admin_pass) - 1, !admin_pass[0],
+		 "User \"" ADMIN_USER "\", at least 8 characters. Sent unencrypted (HTTP) "
+		 "on your network.");
+	out("</div></section>");
+
+	/* A required field on a hidden tab: show its tab instead of a silent failure. */
+	out("<div class=s><button>Save and restart</button></div></div></form>"
+	    "<script>document.querySelectorAll('section input').forEach(function(i){"
+	    "i.addEventListener('invalid',function(){document.getElementById('t'+"
+	    "i.closest('section').dataset.t).checked=true})})</script></body></html>");
 }
 
 static void render_saved(void)
 {
 	page_len = 0;
-	out("<!DOCTYPE html><html><head><meta charset=utf-8>"
-	    "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
-	    "<title>zled</title></head><body style=\"font-family:sans-serif\">"
-	    "<h1>Saved</h1><p>The device restarts and joins your network. "
-	    "Then open <b>http://zled-%s.local/</b> (or its address from your router), "
-	    "user \"" ADMIN_USER "\".</p></body></html>",
+	out_head("zled · saved");
+	out("<header><div class=w><h1>Saved</h1><p>Restarting…</p></div></header><div class=w>"
+	    "<div class=c><p>The device restarts and joins your network. Then open "
+	    "<b>http://zled-%s.local/</b> (or its address from your router), user "
+	    "\"" ADMIN_USER "\".</p></div></div></body></html>",
 	    app_device_id());
 }
 
@@ -461,6 +600,9 @@ static bool deny(enum access a, struct http_response_ctx *rsp)
 
 static void send_page(struct http_response_ctx *rsp, enum http_status status)
 {
+	if (page_len >= sizeof(page) - 1) {
+		LOG_WRN("page truncated, raise PAGE_MAX");
+	}
 	rsp->status = status;
 	rsp->body = page;
 	rsp->body_len = page_len;

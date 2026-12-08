@@ -85,7 +85,8 @@ up right away. Only clients on the access point get the page without a password.
 ## Configuration page
 
 On your network the same page is at `http://zled-<mac>.local/` (or the device's address),
-user `admin` and the admin password. It shows every setting below; passwords are never
+user `admin` and the admin password. Tabs: Status (network, signal, uptime, last reset),
+Wi-Fi, MQTT, Light, Relays, Firmware, Access. It shows every setting below; passwords are never
 shown, an empty password field keeps the stored one. Saving checks all values first,
 stores them and restarts the device.
 

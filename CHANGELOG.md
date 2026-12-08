@@ -3,6 +3,19 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.11.0] - 2026-12-08
+
+### Added
+
+- Configuration page: Status tab with device ID, firmware, network, signal, address, uptime
+  and last reset.
+
+### Changed
+
+- Configuration page split into tabs (Status, Wi-Fi, MQTT, Light, Relays, Firmware, Access),
+  new look with light and dark theme, hints under fields. A required field on a hidden tab
+  opens its tab.
+
 ## [0.10.0] - 2026-12-08
 
 ### Added
