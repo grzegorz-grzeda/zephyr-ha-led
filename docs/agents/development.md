@@ -1,0 +1,73 @@
+---
+id: agent/development
+type: agent
+title: Build, flash, test and release on real boards
+status: ready
+group: workflow
+related: [arch/overview, topic/history, SPEC-0001]
+created: 2026-12-08
+updated: 2026-12-08
+source: v0.1.0-v0.12.1 development sessions
+---
+
+# Build, flash, test and release on real boards
+
+How to work on this firmware without breaking the owner's two boards: the commands, how each feature was verified on hardware, and the traps already hit. There are no automated tests yet (ISSUE-0002), so hardware checks are the evidence.
+
+## Environment
+
+- West T2 workspace `~/zephyrproject`, venv `~/zephyrproject/.venv`, SDK `~/zephyr-sdk-1.0.1` (`ZEPHYR_SDK_INSTALL_DIR`).
+- Zephyr is pinned in `west.yml` (also what CI uses). `name-allowlist` must keep `tf-psa-crypto`: mbedtls fails without it.
+- `west blobs fetch hal_espressif` once per workspace (Wi-Fi blobs).
+- Tools in the venv: `esptool`, `smpmgr`, `imgtool`, `pyserial`.
+
+## Commands
+
+```bash
+cd ~/zephyrproject && source .venv/bin/activate && export ZEPHYR_SDK_INSTALL_DIR=~/zephyr-sdk-1.0.1
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build
+west flash -d apps/zephyr-ha-led/build
+esptool --port /dev/ttyACM0 read-mac          # which board is on USB
+python3 apps/zephyr-ha-led/scripts/console.py --reset --wait 30 "diag" "web" "led count"
+```
+
+`west flash` rebuilds first when sources changed: it flashes what the sources say *now*, not the last build (bit us once with a temporary test image). The esp32 runner has no `--skip-rebuild`.
+
+## Boards
+
+| Device ID | MAC | Home network | Hardware |
+|---|---|---|---|
+| `404cca57c89c` | `40:4C:CA:57:C8:9C` | iot-06, `10.0.20.45` | board LED only (`led count 1`) |
+| `404cca57ca3c` | `40:4C:CA:57:CA:3C` | iot-11, `10.0.20.49` | 60-LED WS2812B strip on pin 22, fed from USB 5 V, output capped at 20 % |
+
+Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipes them and only the owner can re-provision (phone, setup AP). Flashing over USB or FOTA keeps the `storage` partition.
+
+## Verifying on hardware
+
+- **Boot and broker**: console log shows `zephyr-ha-led <version>`, `wifi_auto: connected`, `mqtt_ha: connected`. A new FOTA image is only confirmed after that; otherwise MCUboot reverts after the 5 min confirm timeout.
+- **Configuration page from the LAN**: `curl -s -o /dev/null -w '%{http_code}' http://<ip>/` must be `401` (password set) or `403` (no admin password yet).
+- **Page content and saving without the owner's password**: build a throw-away image whose `check_access()` returns `ACCESS_OK` (patch the setup-AP condition to `1`), flash it *with the patch in place*, test, then restore `src/web.c` and flash the real build. Never commit the patch. With it:
+  - fetch the page, `scripts/web_form.py page.html > body.txt` (passwords empty = kept);
+  - attack cases must be 403: no `csrf` field, wrong token, `Origin: http://evil.example`, a foreign `Referer`, a look-alike origin, a token from before a reboot;
+  - a good POST (`Origin: http://<ip>`) gives 200 "Saved", the device reboots and reconnects to Wi-Fi and MQTT (proves the secrets were kept).
+- **Setup mode**: `web setup` on the shell opens the AP without erasing anything (reboots after 15 min). The PC has no Wi-Fi: the phone flow is the owner's test.
+- **Watchdog**: `diag hang` blocks the system work queue; expect a reboot after about 10 s and reset cause `watchdog: sysworkq`.
+- **Downgrade prevention**: HTTP FOTA of an older image is refused before writing; an older image marked for test over SMP is erased by MCUboot.
+- **mDNS**: a query from an ephemeral port gets TTL 10 s by design (RFC 6762 legacy unicast); the configured TTL (`CONFIG_MDNS_RESPONDER_TTL`, 120) applies to real mDNS queriers.
+
+## Gotchas
+
+- SMP upload over UDP fails on weak Wi-Fi (RSSI below about -80 dBm): use USB, or HTTP FOTA from HA (TCP).
+- The serial port is often held by the owner's `screen`; `fuser /dev/ttyACM0` shows it. Ask before killing it.
+- The HTTP server delivers captured headers only in the first callback of a request; anything needed later (auth, origin) must be stored then.
+- `ws2812-i2s` always sends `chain-length` pixels: the app fills all 300 and blacks out those past `app/led_count`.
+- GPIO9 is the BOOT button and a strapping pin: never put a strip on it.
+- Settings values are stored as strings without a NUL (like `settings write string`).
+- `west spdx` needs `CONFIG_BUILD_OUTPUT_META=y`; no `--init` any more.
+
+## Release
+
+1. Bump `VERSION` (SemVer contract in `CLAUDE.md`), add the `CHANGELOG.md` section.
+2. Build and verify on a board.
+3. Commit to `main`, `git tag vX.Y.Z`, push both. CI checks the tag against `VERSION`, builds, makes the SBOM and publishes the release with notes from the changelog.
+4. Update the owner's network docs (`~/projects/home-network`): the version per board in `docs/services/mosquitto.md`, rebuild its site.

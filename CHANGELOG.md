@@ -3,6 +3,18 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Project docs: `CLAUDE.md`, `docs/` (architecture overview, ADR-0001..0005, development
+  guide, product and history topics, SPEC-0001 production readiness with ISSUE-0001..0005),
+  `SECURITY.md`, `.editorconfig`, `scripts/console.py`, `scripts/web_form.py`.
+
+### Changed
+
+- CI: GitHub Actions pinned to commit SHAs; Dependabot keeps them current.
+
 ## [0.12.1] - 2026-12-08
 
 ### Changed
