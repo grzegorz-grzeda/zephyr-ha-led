@@ -17,8 +17,9 @@
  *   <prefix>/latest        latest released version, published by HA (retained)
  *   <prefix>/<id>/restart  PRESS from HA: reboot
  *   <discovery>/light/zled_<id>/config            light discovery (retained)
- *   <prefix>/<id>/diag     {"rssi":..,"ssid":..,"ip":..,"uptime":..,"reset":..},
- *                          on connect and every minute
+ *   <prefix>/<id>/diag     {"rssi":..,"ssid":..,"ip":..,"uptime":..,"reset":..,
+ *                          "time":..,"synced":..}, on connect, every minute and
+ *                          after the first time sync
  *   <discovery>/light/zled_<id>/config            light discovery (retained)
  *   <discovery>/switch/zled_<id>_relay<n>/config  switch discovery (retained)
  *   <discovery>/sensor/zled_<id>_<key>/config     diagnostic sensors (retained)
@@ -80,6 +81,7 @@ static atomic_t fx_dirty;
 static atomic_t climate_dirty;
 static atomic_t fota_pct = ATOMIC_INIT(-1);
 static atomic_t version_dirty;
+static atomic_t diag_dirty;
 static bool connected, closed;
 
 /* ---- JSON command from HA ---- */
@@ -219,6 +221,8 @@ static const struct {
 	{"uptime", "Uptime",
 	 "\"device_class\":\"duration\",\"unit_of_measurement\":\"s\","},
 	{"reset", "Last reset", "\"icon\":\"mdi:restart\","},
+	/* null until the first sync: "None" leaves the sensor unknown */
+	{"synced", "Last time sync", "\"device_class\":\"timestamp\","},
 };
 
 static int publish_sensor_discovery(int idx)
@@ -683,7 +687,8 @@ static void session(void)
 			}
 			next_diag = k_uptime_get() + DIAG_MS;
 		}
-		if (rc == 0 && ready && k_uptime_get() >= next_diag) {
+		if (rc == 0 && ready &&
+		    (k_uptime_get() >= next_diag || atomic_cas(&diag_dirty, 1, 0))) {
 			rc = publish_diag();
 			next_diag += DIAG_MS;
 		}
@@ -806,4 +811,9 @@ void mqtt_ha_fx_changed(void)
 void mqtt_ha_climate_changed(void)
 {
 	atomic_set(&climate_dirty, 1);
+}
+
+void mqtt_ha_clock_changed(void)
+{
+	atomic_set(&diag_dirty, 1);
 }

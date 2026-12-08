@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Diagnostics for Home Assistant: Wi-Fi link, address, uptime, reset cause. */
+/* Diagnostics for Home Assistant: Wi-Fi link, address, uptime, reset cause, clock. */
 #include <stdio.h>
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -81,11 +81,22 @@ int diag_json(char *buf, size_t size)
 		climate_format(h, sizeof(h), c.h);
 		snprintf(th, sizeof(th), ",\"temperature\":%s,\"humidity\":%s", t, h);
 	}
+	/* "time": local, for people; "synced": ISO 8601 for HA's timestamp sensor */
+	char clk[96] = ",\"time\":null,\"synced\":null";
+	int64_t now, at;
+
+	if (clock_now(&now) == 0 && clock_synced_at(&at) == 0) {
+		char t[40], s[32];
+
+		clock_format(t, sizeof(t), now);
+		clock_iso(s, sizeof(s), at);
+		snprintf(clk, sizeof(clk), ",\"time\":\"%s\",\"synced\":\"%s\"", t, s);
+	}
 	return snprintf(buf, size,
 			"{\"rssi\":%d,\"ssid\":\"%s\",\"channel\":%u,\"ip\":\"%s\","
-			"\"uptime\":%u,\"reset\":\"%s\"%s}",
+			"\"uptime\":%u,\"reset\":\"%s\"%s%s}",
 			st.rssi, st.ssid, st.channel, ip, (uint32_t)(k_uptime_get() / 1000),
-			reset_cause, th);
+			reset_cause, th, clk);
 }
 
 static void hang_handler(struct k_work *work)
@@ -98,7 +109,7 @@ static K_WORK_DEFINE(hang_work, hang_handler);
 
 static int cmd_diag(const struct shell *sh, size_t argc, char **argv)
 {
-	char buf[192];
+	char buf[384];
 
 	if (argc == 2 && !strcmp(argv[1], "hang")) {
 		shell_warn(sh, "blocking the system work queue; the watchdog reboots in ~10 s");

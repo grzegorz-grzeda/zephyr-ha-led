@@ -27,6 +27,8 @@ Broker with TLS on the owner's network; packet capture shows no clear-text crede
 
 ## Notes for the agent
 
+- Certificate validity needs the time: since 0.15.0 `clock_now()` gives it after the first SNTP sync (`-EAGAIN` before). Decide what TLS does before that sync (wait, or skip the validity check only).
+
 Broker changes are in `~/projects/home-network` (ticket on the Mosquitto ACL). The owner enters all credentials.
 
 ## Out of scope

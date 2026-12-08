@@ -18,6 +18,8 @@ target_sources(app PRIVATE
 	src/provision.c
 	src/web.c
 	src/climate.c
+	src/clock.c
+	src/tz.c
 )
 
 # HTTP server resources live in an iterable section per service.

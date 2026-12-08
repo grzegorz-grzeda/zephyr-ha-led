@@ -28,7 +28,7 @@ LOG_MODULE_REGISTER(web, LOG_LEVEL_INF);
 
 #define ADMIN_USER    "admin"
 #define PASS_MIN      8
-#define BODY_MAX      1536
+#define BODY_MAX      2048
 #define PAGE_MAX      16384
 #define AP_URL        "http://192.168.4.1/"
 #define FAIL_MAX      5            /* wrong logins in a row before a pause */
@@ -200,8 +200,8 @@ static void out_head(const char *title)
 	    title, style);
 }
 
-static const char *const tabs[] = {"Status", "Wi-Fi", "MQTT", "Light", "Relays", "Sensor",
-				   "Firmware", "Access"};
+static const char *const tabs[] = {"Status", "Wi-Fi", "MQTT",     "Light", "Relays",
+				   "Sensor", "Time",  "Firmware", "Access"};
 
 static void out_tab_css(void)
 {
@@ -223,7 +223,7 @@ static void section(int idx)
 
 static void render_form(const char *msg)
 {
-	char ssid[WIFI_SSID_MAX_LEN + 1], diag[256], title[32];
+	char ssid[WIFI_SSID_MAX_LEN + 1], diag[384], title[32];
 	bool setup = provision_active();
 	/* A new device opens on Wi-Fi; an error keeps the user near the form. */
 	int first = setup ? 1 : 0;
@@ -266,7 +266,7 @@ static void render_form(const char *msg)
 	    "['Channel',d.channel||'—'],['Address',e(d.ip||'—')],"
 	    "['Uptime',(u>=86400?Math.floor(u/86400)+' d ':'')+(u>=3600?Math.floor(u%%86400/3600)"
 	    "+' h ':'')+Math.floor(u%%3600/60)+' min'+(u<3600?' '+u%%60+' s':'')],"
-	    "['Last reset',e(d.reset)]];"
+	    "['Last reset',e(d.reset)],['Time',d.time?e(d.time):'not synced yet']];"
 	    "if(d.temperature!=null)R.push(['Temperature',d.temperature+' °C'],"
 	    "['Humidity',d.humidity+' %%']);"
 	    "document.getElementById('st').innerHTML=R.map(function(x){return '<tr><td>'+x[0]+"
@@ -335,12 +335,28 @@ static void render_form(const char *msg)
 	out("</div></div>");
 
 	section(6);
+	out("<div class=c><h2>Clock</h2><div class=g>");
+	out_text("NTP server", "ntp", app_cfg.ntp_server, sizeof(app_cfg.ntp_server) - 1,
+		 "Asked when the router offers none by DHCP. Empty: the router's only.");
+	out("<label>Time zone<input name=tz list=tzs required maxlength=%u value=\"",
+	    (unsigned)sizeof(app_cfg.tz) - 1);
+	out_esc(app_cfg.tz);
+	out("\"><datalist id=tzs>"
+	    "<option value=\"CET-1CEST,M3.5.0,M10.5.0/3\">Central Europe (Warsaw, Berlin)"
+	    "<option value=\"GMT0BST,M3.5.0/1,M10.5.0\">UK, Ireland"
+	    "<option value=\"WET0WEST,M3.5.0/1,M10.5.0\">Western Europe (Lisbon)"
+	    "<option value=\"EET-2EEST,M3.5.0/3,M10.5.0/4\">Eastern Europe (Kyiv, Helsinki)"
+	    "<option value=\"UTC0\">UTC</datalist>");
+	out_hint("POSIX TZ string; pick one or type your own.");
+	out("</label></div></div>");
+
+	section(7);
 	out("<div class=c><h2>Firmware update</h2>");
 	out_text("Image URL", "fw_url", app_cfg.fw_url, sizeof(app_cfg.fw_url) - 1,
 		 "Plain http://, e.g. Home Assistant's /local/. Used by Install in Home Assistant.");
 	out("</div>");
 
-	section(7);
+	section(8);
 	out("<div class=c><h2>This page</h2>");
 	out_pass("Admin password", "admin", admin_pass[0], sizeof(admin_pass) - 1, !admin_pass[0],
 		 "User \"" ADMIN_USER "\", at least 8 characters. Sent unencrypted (HTTP) "
@@ -391,7 +407,7 @@ static void url_decode(char *s)
 	*d = '\0';
 }
 
-#define MAX_FIELDS 32
+#define MAX_FIELDS 40
 static struct field {
 	const char *key;
 	char *val;
@@ -500,6 +516,9 @@ static const char *validate(void)
 		snprintf(key, sizeof(key), "relay%d_auto", i + 1);
 		CHECK(num_ok(field(key), 0, 86400) ? NULL : "0-86400", key);
 	}
+	CHECK(str_check("ntp", sizeof(app_cfg.ntp_server) - 1, false), "NTP server");
+	CHECK(str_check("tz", sizeof(app_cfg.tz) - 1, true), "Time zone");
+	CHECK(clock_tz_valid(field("tz")) ? NULL : "not a POSIX TZ string", "Time zone");
 	CHECK(str_check("fw_url", sizeof(app_cfg.fw_url) - 1, false), "Image URL");
 	CHECK(str_check("admin", sizeof(admin_pass) - 1, false), "Admin password");
 	CHECK(!*admin && !admin_pass[0] ? "required" : NULL, "Admin password");
@@ -533,7 +552,7 @@ static int save_all(void)
 {
 	static const char *const plain[] = {"host", "port", "user", "prefix", "discovery",
 					    "max_bri", "fade_ms", "led_count", "fx_speed", "fx_reverse",
-					    "th_interval", "led_boot", "fw_url"};
+					    "th_interval", "led_boot", "fw_url", "ntp", "tz"};
 	int rc = save_wifi();
 	int32_t t = 0, h = 0;
 

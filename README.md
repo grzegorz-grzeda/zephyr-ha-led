@@ -23,10 +23,11 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Health | Task watchdog (system work queue, MQTT thread) on the hardware one; a new image is confirmed only after it reaches the broker |
 | Updates | HA update entity: installed version vs. the latest GitHub release, **Install** downloads it over HTTP from HA; HA Restart button |
 | LED | `led_strip` API, WS2812 over I2S; one build for the board's LED (GPIO8) and a strip on GPIO22 (up to 300 LEDs), length set at runtime |
+| Clock | SNTP (router's server from DHCP, else `pool.ntp.org`), POSIX time zone with daylight saving, real-time log timestamps |
 | Climate | Optional Sensirion SHT3x on I2C (GPIO6/7): temperature and humidity in HA, offsets, read interval |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
 | CI/CD | GitHub Actions: build on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
-| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `diag`, `fota`, `web` |
+| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `clock`, `diag`, `fota`, `web` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
 > **Not for production.** Images are signed with MCUboot's public development key, SMP
@@ -86,8 +87,8 @@ up right away. Only clients on the access point get the page without a password.
 ## Configuration page
 
 On your network the same page is at `http://zled-<mac>.local/` (or the device's address),
-user `admin` and the admin password. Tabs: Status (network, signal, uptime, last reset),
-Wi-Fi, MQTT, Light, Relays, Firmware, Access. It shows every setting below; passwords are never
+user `admin` and the admin password. Tabs: Status (network, signal, uptime, last reset,
+time), Wi-Fi, MQTT, Light, Relays, Sensor, Time, Firmware, Access. It shows every setting below; passwords are never
 shown, an empty password field keeps the stored one. Saving checks all values first,
 stores them and restarts the device.
 
@@ -124,6 +125,8 @@ settings write string app/fx_reverse 0       # 1 = effects run from the other en
 settings write string app/th_interval 30     # SHT3x read interval, 10-3600 s
 settings write string app/t_offset 0         # added to the temperature, tenths of °C (-15 = -1.5)
 settings write string app/h_offset 0         # added to the humidity, tenths of %RH
+settings write string app/ntp pool.ntp.org  # asked when DHCP offers no NTP server; empty = none
+settings write string app/tz CET-1CEST,M3.5.0,M10.5.0/3   # POSIX TZ string
 settings write string app/led_boot last      # off | on | last
 settings write string app/relay1_boot off    # per relay, 1..4
 settings write string app/relay1_auto 0      # auto-off seconds, 0 = never
@@ -181,7 +184,7 @@ starving task reboots the device; "Last reset" in HA then reads `watchdog: <task
 ### Diagnostics
 
 The device publishes `zled/<id>/diag` on connect and every minute; HA shows it as diagnostic
-sensors on the device page: Wi-Fi signal (dBm), Wi-Fi network, IP address, Uptime and Last reset
+sensors on the device page: Wi-Fi signal (dBm), Wi-Fi network, IP address, Uptime, Last time sync and Last reset
 (`power-on`, `software`, `watchdog`, `brownout`, ...). Uptimes that keep starting over, or a reset
 reason other than `software` / `power-on`, point at crashes or power trouble; a signal below
 about -75 dBm explains flaky FOTA. `diag` in the shell prints the same JSON.
@@ -332,7 +335,7 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `homeassistant/switch/zled_<id>_relay<n>/config` | out, retained | HA discovery, n = 1..4 |
 | `zled/<id>/relay/<n>/state` | out, retained | `ON` / `OFF` |
 | `zled/<id>/relay/<n>/set` | in | `ON` / `OFF` |
-| `homeassistant/sensor/zled_<id>_<key>/config` | out, retained | HA discovery, key = `rssi`, `ssid`, `ip`, `uptime`, `reset` |
+| `homeassistant/sensor/zled_<id>_<key>/config` | out, retained | HA discovery, key = `rssi`, `ssid`, `ip`, `uptime`, `reset`, `synced` (last time sync) |
 | `homeassistant/number/zled_<id>_relay<n>_auto/config` | out, retained | HA discovery |
 | `zled/<id>/relay/<n>/auto` | out, retained | auto-off seconds, `0` = never |
 | `zled/<id>/relay/<n>/auto/set` | in | seconds |
@@ -350,7 +353,7 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `zled/latest` | in (HA), retained | latest release, e.g. `0.7.0` |
 | `homeassistant/button/zled_<id>_restart/config` | out, retained | HA discovery |
 | `zled/<id>/restart` | in | `PRESS`: reboot |
-| `zled/<id>/diag` | out, every minute | `{"rssi":-77,"ssid":"...","channel":10,"ip":"10.0.20.45","uptime":3600,"reset":"power-on"}` |
+| `zled/<id>/diag` | out, every minute | `{"rssi":-77,"ssid":"...","channel":10,"ip":"10.0.20.45","uptime":3600,"reset":"power-on","time":"2026-12-08 21:16:10 CET","synced":"2026-12-08T21:16:10+01:00"}` |
 
 The device appears in HA automatically (MQTT integration, discovery on).
 
@@ -437,6 +440,22 @@ mode, so it does not warm itself. A sensor close to the board reads warm: keep i
 centimetres away on wires, and set **offsets** (Sensor tab, or `climate offset -1.5 0`),
 added to every reading. Shell: `climate` (reading), `climate interval 60`,
 `climate offset [<°C> <%RH>]`. Without a sensor nothing changes: no entities, no errors.
+
+## Clock
+
+The board has no battery-backed clock, so after every boot the time is unknown until the
+first SNTP sync, a few seconds after Wi-Fi comes up. It asks the NTP server the router
+offers by DHCP (option 42) first, then `app/ntp` (default `pool.ntp.org`, every address
+it resolves to in turn), and syncs again every hour; failures retry after 30 s, backing off
+to 15 min.
+
+Local time comes from `app/tz`, a POSIX TZ string with the daylight-saving rule
+(default `CET-1CEST,M3.5.0,M10.5.0/3`, Central Europe; `GMT0BST,M3.5.0/1,M10.5.0` UK,
+`EET-2EEST,M3.5.0/3,M10.5.0/4`, `UTC0`). Set both on the **Time** tab or in the shell:
+`clock` (time, last sync), `clock sync`, `clock server [host|-]` (`-` = the router's only),
+`clock tz [TZ]`. The Status tab shows the time; Home Assistant gets a **Last time sync**
+diagnostic sensor, and `diag` carries `"time"` and `"synced"` (both `null` before the
+first sync). Console log lines carry the UTC date and time (`1970-01-01` until the sync).
 
 ## License
 

@@ -9,6 +9,8 @@
 - **Effect speed**: how fast effects run, 10-400 % of normal (`app/fx_speed`).
 - **Effect reverse**: effects run from the other end of the strip (`app/fx_reverse`).
 - **Climate sensor**: the optional SHT3x temperature and humidity sensor on I2C; its offsets are added to every reading.
+- **Wall clock**: real date and time from SNTP; unknown after a boot until the first sync (no battery-backed clock).
+- **Time zone**: `app/tz`, a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3` (offset and daylight-saving rule).
 - **Default fade**: the transition used when a command gives none (`app/fade_ms`).
 - **Gamma correction**: maps perceived level to LED duty (gamma 2.2), so equal steps look equal.
 - **Transition**: a fade of color (through HSV) and brightness from what is shown to the new state.

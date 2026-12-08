@@ -36,6 +36,8 @@ struct app_config {
 	uint16_t th_interval_s;    /* climate sensor read interval */
 	int16_t t_offset, h_offset; /* added to readings, tenths of °C and %RH */
 	char fw_url[128];          /* HTTP FOTA image, e.g. served by HA's /local/ */
+	char ntp_server[64];       /* asked after the DHCP-offered one; "" = none */
+	char tz[48];               /* POSIX TZ string */
 };
 
 /* What a light or relay does at power-on. */
@@ -121,6 +123,24 @@ int climate_set_offsets(int16_t t, int16_t h);
 int climate_format(char *buf, size_t size, int32_t tenths);
 int climate_parse_tenths(const char *s, int32_t min, int32_t max, int32_t *out);
 
+/* Wall clock (clock.c): SNTP into the realtime clock, local time from app/tz. */
+struct clock_local {
+	int year, month, day, hour, min, sec;
+	int wday;       /* 0 = Sunday */
+	int32_t offset; /* seconds east of UTC, daylight saving included */
+	char zone[8];   /* "CET", "CEST" */
+};
+int clock_init(void);
+int clock_now(int64_t *t);       /* Unix time; -EAGAIN until the first sync */
+int clock_synced_at(int64_t *t); /* when the last sync was; -EAGAIN before */
+int clock_local(int64_t t, struct clock_local *out);
+int clock_format(char *buf, size_t size, int64_t t); /* "2026-12-08 14:03:05 CET" */
+int clock_iso(char *buf, size_t size, int64_t t);    /* "2026-12-08T14:03:05+01:00" */
+bool clock_tz_valid(const char *s);
+void clock_sync_now(void);
+int clock_set_server(const char *host); /* "" = DHCP's only; stored */
+int clock_set_tz(const char *tz);       /* -EINVAL unless a POSIX TZ string; stored */
+
 /* BOOT button: short press toggles the light, 10 s hold = factory reset. */
 int button_init(void);
 
@@ -147,6 +167,7 @@ void mqtt_ha_relay_changed(int idx);
 void mqtt_ha_relay_auto_changed(int idx);
 void mqtt_ha_fx_changed(void); /* effect speed or direction */
 void mqtt_ha_climate_changed(void);  /* new temperature/humidity reading */
+void mqtt_ha_clock_changed(void);    /* first sync or new zone: republish diag */
 /* FOTA progress for HA's update entity: 0-100 %, -1 = done or failed. */
 void mqtt_ha_fota_progress(int pct);
 

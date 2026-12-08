@@ -36,6 +36,7 @@ Zephyr app for the MuseLab nanoESP32-C6 (ESP32-C6, 8 MB flash), MCUboot (swap us
 - `config.c` settings `app/*` → `struct app_config app_cfg` (strings in NVS, no NUL); `state.c` saved light/relay state (`state/*`, debounced).
 - `led.c` WS2812 over I2S (data on GPIO8 board LED **and** GPIO22 strip, same signal), effects, HSV fades, gamma, `app/led_count` of up to 300 (`LED_COUNT_MAX` = devicetree `chain-length`).
 - `climate.c` optional SHT3x on I2C0 (GPIO6 SDA, GPIO7 SCL, 0x44 or 0x45, looked for at boot): read every `app/th_interval` s, offsets `app/t_offset`/`h_offset` in tenths; HA sensors only when present.
+- `clock.c` SNTP thread (DHCP option 42 server, then `app/ntp`, IPv4 only, every resolved address), hourly; `app/tz` POSIX TZ parsed by `tz.c` (pure C, host-test it with gcc against glibc). Log timestamps are realtime UTC.
 - `relay.c` 4 GPIO outputs with boot policies and auto-off; `button.c` BOOT (GPIO9): toggle / 10 s factory reset.
 - `wifi.c` auto-connect from stored credentials; with none, `provision.c` opens the open setup AP + DHCP + catch-all DNS.
 - `web.c` configuration page (Zephyr HTTP server, port 80): open to setup-AP clients, HTTP Basic `admin` otherwise; CSRF token + Origin check, login pause.

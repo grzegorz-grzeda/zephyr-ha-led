@@ -5,6 +5,25 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
+### Added
+
+- Wall clock: SNTP into the realtime clock once the station has an address, then hourly
+  (retry 30 s doubling to 15 min). Server from DHCP option 42 first, then `app/ntp`
+  (default `pool.ntp.org`, each resolved address in turn).
+- Time zone `app/tz` as a POSIX TZ string with daylight-saving rules (default
+  `CET-1CEST,M3.5.0,M10.5.0/3`), parsed on the device (`tz.c`, host-tested against glibc).
+- Shell `clock`, `clock sync`, `clock server`, `clock tz`; Time tab on the configuration
+  page; time on the Status tab; HA diagnostic sensor Last time sync (`synced`).
+
+### Changed
+
+- `diag` JSON carries `"time"` (local) and `"synced"` (ISO 8601), `null` before the first
+  sync; it is republished right after the first sync.
+- Console log timestamps are UTC date and time (`CONFIG_LOG_TIMESTAMP_USE_REALTIME`).
+- Configuration form limits: 40 fields, 2 KiB body.
+
 ## [0.14.0] - 2026-12-08
 
 ### Added

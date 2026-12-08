@@ -62,6 +62,24 @@ config APP_TH_INTERVAL
 	  Runtime: settings key app/th_interval, shell `climate interval <s>`
 	  or the configuration page.
 
+config APP_NTP_SERVER
+	string "Default NTP server"
+	default "pool.ntp.org"
+	help
+	  Asked when the router offers no NTP server by DHCP (option 42), or
+	  that one fails. Empty: only DHCP's.
+	  Runtime: settings key app/ntp, shell `clock server <host>` or the
+	  configuration page.
+
+config APP_TZ
+	string "Default time zone (POSIX TZ string)"
+	default "CET-1CEST,M3.5.0,M10.5.0/3"
+	help
+	  Central European Time with EU daylight saving. Examples:
+	  GMT0BST,M3.5.0/1,M10.5.0 (UK), EET-2EEST,M3.5.0/3,M10.5.0/4, UTC0.
+	  Runtime: settings key app/tz, shell `clock tz <TZ>` or the
+	  configuration page.
+
 config APP_FW_URL
 	string "Default HTTP FOTA image URL"
 	default "http://homeassistant.local:8123/local/zled/zephyr-ha-led.signed.bin"

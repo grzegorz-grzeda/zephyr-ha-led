@@ -20,6 +20,8 @@ struct app_config app_cfg = {
 	.th_interval_s = CONFIG_APP_TH_INTERVAL,
 	.led_boot = BOOT_LAST,
 	.fw_url = CONFIG_APP_FW_URL,
+	.ntp_server = CONFIG_APP_NTP_SERVER,
+	.tz = CONFIG_APP_TZ,
 	/* relay_boot: all BOOT_OFF (0), never switch mains loads on by surprise */
 };
 
@@ -138,6 +140,11 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 		return -ENOENT;
 	} else if (!strcmp(key, "fw_url")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.fw_url, sizeof(app_cfg.fw_url));
+	} else if (!strcmp(key, "ntp")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.ntp_server,
+				sizeof(app_cfg.ntp_server));
+	} else if (!strcmp(key, "tz")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.tz, sizeof(app_cfg.tz));
 	} else if (!strcmp(key, "user")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_user, sizeof(app_cfg.mqtt_user));
 	} else if (!strcmp(key, "pass")) {
