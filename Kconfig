@@ -53,6 +53,15 @@ config APP_LED_FX_SPEED
 	  Runtime: settings key app/fx_speed, shell `led speed <pct>`, Home
 	  Assistant (Effect speed) or the configuration page.
 
+config APP_TH_INTERVAL
+	int "Default climate sensor read interval in seconds"
+	range 10 3600
+	default 30
+	help
+	  SHT3x on I2C0 (SDA GPIO6, SCL GPIO7), if one is fitted.
+	  Runtime: settings key app/th_interval, shell `climate interval <s>`
+	  or the configuration page.
+
 config APP_FW_URL
 	string "Default HTTP FOTA image URL"
 	default "http://homeassistant.local:8123/local/zled/zephyr-ha-led.signed.bin"

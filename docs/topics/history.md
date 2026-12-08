@@ -25,6 +25,7 @@ Built in two days (2026-12-07 and 08) in short verified steps, each released as 
 | 0.10.0-0.11.1 | setup AP, configuration page, tabs, CSRF protection (ADR-0003) |
 | 0.12.0-0.12.1 | strip on GPIO22 with a runtime LED count (ADR-0005), mDNS TTL 120 s |
 | 0.13.0 | 14 new effects, effect speed and direction |
+| 0.14.0 | optional SHT3x temperature and humidity sensor |
 
 ## Conventions
 

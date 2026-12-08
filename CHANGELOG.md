@@ -5,6 +5,20 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-08
+
+### Added
+
+- Optional Sensirion SHT3x temperature and humidity sensor on I2C0 (SDA GPIO6, SCL GPIO7,
+  address 0x44 or 0x45, looked for at boot). Home Assistant Temperature and Humidity
+  sensors (only with a sensor), `zled/<id>/climate`, Status tab values, Sensor tab with the
+  read interval (`app/th_interval`, 10-3600 s) and offsets (`app/t_offset`, `app/h_offset`,
+  tenths), shell `climate`.
+
+### Changed
+
+- Configuration page buffer 16 KiB; `diag` JSON carries the readings when there are any.
+
 ## [0.13.0] - 2026-12-08
 
 ### Added

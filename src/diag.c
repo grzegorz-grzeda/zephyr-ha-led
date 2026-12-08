@@ -71,11 +71,21 @@ int diag_json(char *buf, size_t size)
 	if (addr) {
 		net_addr_ntop(NET_AF_INET, addr, ip, sizeof(ip));
 	}
+	struct climate c = climate_get();
+	char th[64] = "";
+
+	if (c.ok) {
+		char t[12], h[12];
+
+		climate_format(t, sizeof(t), c.t);
+		climate_format(h, sizeof(h), c.h);
+		snprintf(th, sizeof(th), ",\"temperature\":%s,\"humidity\":%s", t, h);
+	}
 	return snprintf(buf, size,
 			"{\"rssi\":%d,\"ssid\":\"%s\",\"channel\":%u,\"ip\":\"%s\","
-			"\"uptime\":%u,\"reset\":\"%s\"}",
+			"\"uptime\":%u,\"reset\":\"%s\"%s}",
 			st.rssi, st.ssid, st.channel, ip, (uint32_t)(k_uptime_get() / 1000),
-			reset_cause);
+			reset_cause, th);
 }
 
 static void hang_handler(struct k_work *work)

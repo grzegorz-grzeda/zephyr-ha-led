@@ -17,6 +17,7 @@ target_sources(app PRIVATE
 	src/fota.c
 	src/provision.c
 	src/web.c
+	src/climate.c
 )
 
 # HTTP server resources live in an iterable section per service.

@@ -23,9 +23,10 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Health | Task watchdog (system work queue, MQTT thread) on the hardware one; a new image is confirmed only after it reaches the broker |
 | Updates | HA update entity: installed version vs. the latest GitHub release, **Install** downloads it over HTTP from HA; HA Restart button |
 | LED | `led_strip` API, WS2812 over I2S; one build for the board's LED (GPIO8) and a strip on GPIO22 (up to 300 LEDs), length set at runtime |
+| Climate | Optional Sensirion SHT3x on I2C (GPIO6/7): temperature and humidity in HA, offsets, read interval |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
 | CI/CD | GitHub Actions: build on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
-| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag`, `fota`, `web` |
+| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `diag`, `fota`, `web` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
 > **Not for production.** Images are signed with MCUboot's public development key, SMP
@@ -120,6 +121,9 @@ settings write string app/fade_ms 500
 settings write string app/led_count 1        # LEDs on GPIO22, 1 = board LED only
 settings write string app/fx_speed 100       # effect speed, 10-400 %
 settings write string app/fx_reverse 0       # 1 = effects run from the other end
+settings write string app/th_interval 30     # SHT3x read interval, 10-3600 s
+settings write string app/t_offset 0         # added to the temperature, tenths of °C (-15 = -1.5)
+settings write string app/h_offset 0         # added to the humidity, tenths of %RH
 settings write string app/led_boot last      # off | on | last
 settings write string app/relay1_boot off    # per relay, 1..4
 settings write string app/relay1_auto 0      # auto-off seconds, 0 = never
@@ -340,6 +344,8 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `homeassistant/switch/zled_<id>_fx_reverse/config` | out, retained | HA discovery |
 | `zled/<id>/fx/reverse` | out, retained | `ON` / `OFF` |
 | `zled/<id>/fx/reverse/set` | in | `ON` / `OFF` |
+| `homeassistant/sensor/zled_<id>_{temperature,humidity}/config` | out, retained | HA discovery, only with an SHT3x |
+| `zled/<id>/climate` | out, retained | `{"temperature":21.4,"humidity":45.2}`, every read interval |
 | `zled/<id>/update/install` | in | `install`: HTTP FOTA from `app/fw_url` |
 | `zled/latest` | in (HA), retained | latest release, e.g. `0.7.0` |
 | `homeassistant/button/zled_<id>_restart/config` | out, retained | HA discovery |
@@ -380,6 +386,7 @@ reboots and MCUboot goes back to the old one. The old image keeps the saved sett
 | 9 | BOOT button (strapping pin, input after boot) |
 | 18, 19, 20, 21 | Relay 1-4 (SSR inputs, active high, 3.3 V) |
 | 22 | WS2812 strip data (pin "22"); strip 5 V and GND to the board's 5V and GND or its own supply |
+| 6, 7 | I2C0 SDA, SCL: optional SHT3x temperature/humidity sensor |
 | 16, 17 | UART0 console (CH343) |
 
 Relays avoid strapping (4, 5, 8, 9, 15), JTAG (4-7), USB (12, 13), UART0 (16, 17),
@@ -408,6 +415,28 @@ Power: a WS2812B draws up to 60 mA at full white, 60 LEDs about 3.6 A, far more 
 USB gives. Cap the output (**Maximum output**, `led max 20`) or feed the strip from its
 own 5 V supply with the grounds joined. Do not wire a strip to pin 9: it is the BOOT
 button and a strapping pin.
+
+## Temperature and humidity (SHT3x)
+
+An optional Sensirion SHT3x (SHT30/31/35 breakout) on I2C:
+
+| Sensor | Board |
+|---|---|
+| VIN / VCC | 3V3 |
+| GND | GND |
+| SDA | GPIO6 |
+| SCL | GPIO7 |
+
+Address 0x44 (ADDR to GND, most breakouts) or 0x45; the firmware tries both. Most
+breakouts carry pull-up resistors; a bare sensor needs 4.7 kΩ from SDA and SCL to 3V3.
+The sensor is looked for **at boot**: connect it, then restart.
+
+With a sensor, Home Assistant gets **Temperature** and **Humidity** on the device; the
+Status tab shows both. It is read every `app/th_interval` seconds (default 30) in single-shot
+mode, so it does not warm itself. A sensor close to the board reads warm: keep it a few
+centimetres away on wires, and set **offsets** (Sensor tab, or `climate offset -1.5 0`),
+added to every reading. Shell: `climate` (reading), `climate interval 60`,
+`climate offset [<°C> <%RH>]`. Without a sensor nothing changes: no entities, no errors.
 
 ## License
 

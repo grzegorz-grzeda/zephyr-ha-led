@@ -51,6 +51,7 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
   - attack cases must be 403: no `csrf` field, wrong token, `Origin: http://evil.example`, a foreign `Referer`, a look-alike origin, a token from before a reboot;
   - a good POST (`Origin: http://<ip>`) gives 200 "Saved", the device reboots and reconnects to Wi-Fi and MQTT (proves the secrets were kept).
 - **Setup mode**: `web setup` on the shell opens the AP without erasing anything (reboots after 15 min). The PC has no Wi-Fi: the phone flow is the owner's test.
+- **Climate**: no board has an SHT3x yet; without one `climate` prints `no SHT3x` and HA gets no climate entities. With one (GPIO6/7, restart after connecting) `climate` prints a reading and `zled/<id>/climate` follows every `app/th_interval` s.
 - **Watchdog**: `diag hang` blocks the system work queue; expect a reboot after about 10 s and reset cause `watchdog: sysworkq`.
 - **Downgrade prevention**: HTTP FOTA of an older image is refused before writing; an older image marked for test over SMP is erased by MCUboot.
 - **mDNS**: a query from an ephemeral port gets TTL 10 s by design (RFC 6762 legacy unicast); the configured TTL (`CONFIG_MDNS_RESPONDER_TTL`, 120) applies to real mDNS queriers.

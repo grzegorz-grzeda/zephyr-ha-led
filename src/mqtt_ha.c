@@ -11,6 +11,7 @@
  *   <prefix>/<id>/relay/<n>/auto/set  new auto-off from HA
  *   <prefix>/<id>/fx/speed     effect speed in % (retained), .../fx/speed/set from HA
  *   <prefix>/<id>/fx/reverse   ON/OFF effects run backwards (retained), .../set from HA
+ *   <prefix>/<id>/climate      {"temperature":21.4,"humidity":45.2} (retained), with an SHT3x
  *   <prefix>/<id>/version  {"installed_version":..,"in_progress":..} (retained)
  *   <prefix>/<id>/update/install  "install" from HA: HTTP FOTA from app/fw_url
  *   <prefix>/latest        latest released version, published by HA (retained)
@@ -24,6 +25,7 @@
  *   <discovery>/number/zled_<id>_relay<n>_auto/config  auto-off (retained)
  *   <discovery>/number/zled_<id>_fx_speed/config      effect speed (retained)
  *   <discovery>/switch/zled_<id>_fx_reverse/config    effect direction (retained)
+ *   <discovery>/sensor/zled_<id>_{temperature,humidity}/config  with an SHT3x (retained)
  *   <discovery>/update/zled_<id>/config           firmware version (retained)
  *   <discovery>/button/zled_<id>_restart/config   restart (retained)
  */
@@ -64,6 +66,7 @@ static char t_base[64], t_status[96], t_state[96], t_set[96], t_config[128], t_d
 static char t_relay_set[96]; /* <base>/relay/+/set */
 static char t_relay_auto_set[96]; /* <base>/relay/+/auto/set */
 static char t_version[96], t_restart[96], t_install[96];
+static char t_climate[96];
 static char t_speed[96], t_speed_set[104], t_reverse[96], t_reverse_set[104];
 static int wdt_ch = -1;
 static char payload[1152];
@@ -74,6 +77,7 @@ static atomic_t state_dirty;
 static atomic_t relay_dirty; /* bit per relay */
 static atomic_t relay_auto_dirty; /* bit per relay */
 static atomic_t fx_dirty;
+static atomic_t climate_dirty;
 static atomic_t fota_pct = ATOMIC_INIT(-1);
 static atomic_t version_dirty;
 static bool connected, closed;
@@ -308,6 +312,52 @@ static int publish_fx_discovery(void)
 		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
 		 id, t_reverse_set, t_reverse, t_status, id);
 	return rc ?: publish(topic, payload, true);
+}
+
+static int publish_climate(void)
+{
+	struct climate c = climate_get();
+	char t[12], h[12];
+
+	if (!c.ok) {
+		return 0;
+	}
+	climate_format(t, sizeof(t), c.t);
+	climate_format(h, sizeof(h), c.h);
+	snprintf(payload, sizeof(payload), "{\"temperature\":%s,\"humidity\":%s}", t, h);
+	return publish(t_climate, payload, true);
+}
+
+static int publish_climate_discovery(void)
+{
+	static const struct {
+		const char *key, *name, *unit;
+	} q[] = {
+		{"temperature", "Temperature", "°C"},
+		{"humidity", "Humidity", "%"},
+	};
+	const char *id = app_device_id();
+	char topic[128];
+	int rc = 0;
+
+	if (!climate_present()) {
+		return 0;
+	}
+	for (size_t i = 0; rc == 0 && i < ARRAY_SIZE(q); i++) {
+		snprintf(topic, sizeof(topic), "%s/sensor/zled_%s_%s/config",
+			 app_cfg.discovery_prefix, id, q[i].key);
+		snprintf(payload, sizeof(payload),
+			 "{\"name\":\"%s\",\"unique_id\":\"zled_%s_%s\","
+			 "\"device_class\":\"%s\",\"unit_of_measurement\":\"%s\","
+			 "\"state_class\":\"measurement\",\"suggested_display_precision\":1,"
+			 "\"state_topic\":\"%s\",\"value_template\":\"{{ value_json.%s }}\","
+			 "\"availability_topic\":\"%s\","
+			 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+			 q[i].name, id, q[i].key, q[i].key, q[i].unit, t_climate, q[i].key, t_status,
+			 id);
+		rc = publish(topic, payload, true);
+	}
+	return rc;
 }
 
 static int publish_version(void)
@@ -583,6 +633,7 @@ static int on_connected(void)
 	}
 	rc = rc ?: publish_update_discovery();
 	rc = rc ?: publish_fx_discovery();
+	rc = rc ?: publish_climate_discovery();
 	for (int i = 0; rc == 0 && i < ARRAY_SIZE(sensors); i++) {
 		rc = publish_sensor_discovery(i);
 	}
@@ -592,6 +643,8 @@ static int on_connected(void)
 	rc = rc ?: publish_state();
 	rc = rc ?: publish_fx();
 	atomic_clear(&fx_dirty);
+	atomic_clear(&climate_dirty);
+	rc = rc ?: publish_climate();
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
 		rc = publish_relay(i);
 		rc = rc ?: publish_relay_auto(i);
@@ -643,6 +696,9 @@ static void session(void)
 		if (rc == 0 && ready && atomic_cas(&fx_dirty, 1, 0)) {
 			rc = publish_fx();
 		}
+		if (rc == 0 && ready && atomic_cas(&climate_dirty, 1, 0)) {
+			rc = publish_climate();
+		}
 		for (int i = 0; rc == 0 && ready && i < relay_count(); i++) {
 			if (atomic_test_and_clear_bit(&relay_dirty, i)) {
 				rc = publish_relay(i);
@@ -672,6 +728,7 @@ static void mqtt_thread(void)
 	snprintf(t_version, sizeof(t_version), "%s/version", t_base);
 	snprintf(t_restart, sizeof(t_restart), "%s/restart", t_base);
 	snprintf(t_install, sizeof(t_install), "%s/update/install", t_base);
+	snprintf(t_climate, sizeof(t_climate), "%s/climate", t_base);
 	snprintf(t_speed, sizeof(t_speed), "%s/fx/speed", t_base);
 	snprintf(t_speed_set, sizeof(t_speed_set), "%s/set", t_speed);
 	snprintf(t_reverse, sizeof(t_reverse), "%s/fx/reverse", t_base);
@@ -744,4 +801,9 @@ void mqtt_ha_start(void)
 void mqtt_ha_fx_changed(void)
 {
 	atomic_set(&fx_dirty, 1);
+}
+
+void mqtt_ha_climate_changed(void)
+{
+	atomic_set(&climate_dirty, 1);
 }

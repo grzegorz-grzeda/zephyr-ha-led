@@ -11,6 +11,11 @@
 /* Effect speed in percent of normal. */
 #define LED_SPEED_MIN 10
 #define LED_SPEED_MAX 400
+/* Climate sensor: read interval (s), offsets in tenths (°C, %RH). */
+#define TH_INTERVAL_MIN   10
+#define TH_INTERVAL_MAX   3600
+#define TH_T_OFFSET_MAX   100
+#define TH_H_OFFSET_MAX   200
 
 /* Runtime configuration, from settings ("app/..."), defaults from Kconfig. */
 struct app_config {
@@ -28,6 +33,8 @@ struct app_config {
 	uint8_t led_boot;     /* boot policy, enum boot_policy */
 	uint8_t relay_boot[8];
 	uint32_t relay_auto_s[8]; /* auto-off after this many seconds, 0 = never */
+	uint16_t th_interval_s;    /* climate sensor read interval */
+	int16_t t_offset, h_offset; /* added to readings, tenths of °C and %RH */
 	char fw_url[128];          /* HTTP FOTA image, e.g. served by HA's /local/ */
 };
 
@@ -99,6 +106,21 @@ int relay_on_for(int idx, uint32_t seconds);
 /* Set and store a relay's auto-off (0 = never, max 86400 s). */
 int relay_set_auto(int idx, uint32_t seconds);
 
+/* Climate (climate.c): optional SHT3x on I2C0, readings in tenths. */
+struct climate {
+	bool ok;    /* a reading is there */
+	int32_t t;  /* °C × 10 */
+	int32_t h;  /* %RH × 10 */
+};
+int climate_init(void); /* -ENODEV without a sensor */
+bool climate_present(void);
+struct climate climate_get(void);
+int climate_set_interval(uint16_t s);
+int climate_set_offsets(int16_t t, int16_t h);
+/* "-1.5" ↔ -15; parse accepts at most one decimal, checks min..max (tenths). */
+int climate_format(char *buf, size_t size, int32_t tenths);
+int climate_parse_tenths(const char *s, int32_t min, int32_t max, int32_t *out);
+
 /* BOOT button: short press toggles the light, 10 s hold = factory reset. */
 int button_init(void);
 
@@ -124,6 +146,7 @@ void mqtt_ha_state_changed(void);
 void mqtt_ha_relay_changed(int idx);
 void mqtt_ha_relay_auto_changed(int idx);
 void mqtt_ha_fx_changed(void); /* effect speed or direction */
+void mqtt_ha_climate_changed(void);  /* new temperature/humidity reading */
 /* FOTA progress for HA's update entity: 0-100 %, -1 = done or failed. */
 void mqtt_ha_fota_progress(int pct);
 

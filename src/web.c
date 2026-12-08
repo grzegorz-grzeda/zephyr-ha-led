@@ -29,7 +29,7 @@ LOG_MODULE_REGISTER(web, LOG_LEVEL_INF);
 #define ADMIN_USER    "admin"
 #define PASS_MIN      8
 #define BODY_MAX      1536
-#define PAGE_MAX      12288
+#define PAGE_MAX      16384
 #define AP_URL        "http://192.168.4.1/"
 #define FAIL_MAX      5            /* wrong logins in a row before a pause */
 #define FAIL_PAUSE_MS (60 * 1000)
@@ -114,6 +114,20 @@ static void out_pass(const char *label, const char *name, bool set, int max, boo
 	out("</label>");
 }
 
+static void out_tenths(const char *label, const char *name, int32_t val, int32_t max,
+		       const char *hint)
+{
+	char v[12], lo[12], hi[12];
+
+	climate_format(v, sizeof(v), val);
+	climate_format(lo, sizeof(lo), -max);
+	climate_format(hi, sizeof(hi), max);
+	out("<label>%s<input type=number name=%s value=%s min=%s max=%s step=0.1 required>",
+	    label, name, v, lo, hi);
+	out_hint(hint);
+	out("</label>");
+}
+
 static void out_policy(const char *label, const char *name, uint8_t cur)
 {
 	out("<label>%s<select name=%s>", label, name);
@@ -186,8 +200,8 @@ static void out_head(const char *title)
 	    title, style);
 }
 
-static const char *const tabs[] = {"Status", "Wi-Fi", "MQTT", "Light", "Relays", "Firmware",
-				   "Access"};
+static const char *const tabs[] = {"Status", "Wi-Fi", "MQTT", "Light", "Relays", "Sensor",
+				   "Firmware", "Access"};
 
 static void out_tab_css(void)
 {
@@ -209,7 +223,7 @@ static void section(int idx)
 
 static void render_form(const char *msg)
 {
-	char ssid[WIFI_SSID_MAX_LEN + 1], diag[192], title[32];
+	char ssid[WIFI_SSID_MAX_LEN + 1], diag[256], title[32];
 	bool setup = provision_active();
 	/* A new device opens on Wi-Fi; an error keeps the user near the form. */
 	int first = setup ? 1 : 0;
@@ -253,6 +267,8 @@ static void render_form(const char *msg)
 	    "['Uptime',(u>=86400?Math.floor(u/86400)+' d ':'')+(u>=3600?Math.floor(u%%86400/3600)"
 	    "+' h ':'')+Math.floor(u%%3600/60)+' min'+(u<3600?' '+u%%60+' s':'')],"
 	    "['Last reset',e(d.reset)]];"
+	    "if(d.temperature!=null)R.push(['Temperature',d.temperature+' °C'],"
+	    "['Humidity',d.humidity+' %%']);"
 	    "document.getElementById('st').innerHTML=R.map(function(x){return '<tr><td>'+x[0]+"
 	    "'</td><td>'+x[1]+'</td></tr>'}).join('')</script>",
 	    diag, app_device_id(), APP_VERSION_STRING);
@@ -308,12 +324,23 @@ static void render_form(const char *msg)
 	}
 
 	section(5);
+	out("<div class=c><h2>Temperature and humidity</h2><p>%s</p><div class=g>",
+	    climate_present() ? "SHT3x found." : "No SHT3x found at boot (I2C: SDA GPIO6, SCL "
+						 "GPIO7, address 0x44 or 0x45).");
+	out_num("Read every (s)", "th_interval", app_cfg.th_interval_s, TH_INTERVAL_MIN,
+		TH_INTERVAL_MAX, NULL);
+	out_tenths("Temperature offset (°C)", "t_offset", app_cfg.t_offset, TH_T_OFFSET_MAX,
+		   "Added to the reading; a sensor near the board reads warm.");
+	out_tenths("Humidity offset (%RH)", "h_offset", app_cfg.h_offset, TH_H_OFFSET_MAX, NULL);
+	out("</div></div>");
+
+	section(6);
 	out("<div class=c><h2>Firmware update</h2>");
 	out_text("Image URL", "fw_url", app_cfg.fw_url, sizeof(app_cfg.fw_url) - 1,
 		 "Plain http://, e.g. Home Assistant's /local/. Used by Install in Home Assistant.");
 	out("</div>");
 
-	section(6);
+	section(7);
 	out("<div class=c><h2>This page</h2>");
 	out_pass("Admin password", "admin", admin_pass[0], sizeof(admin_pass) - 1, !admin_pass[0],
 		 "User \"" ADMIN_USER "\", at least 8 characters. Sent unencrypted (HTTP) "
@@ -426,6 +453,7 @@ static const char *validate(void)
 	static char msg[64];
 	const char *e;
 	const char *wpass = field("wpass"), *admin = field("admin");
+	int32_t tv;
 
 #define CHECK(expr, what)                                                                         \
 	do {                                                                                       \
@@ -452,6 +480,16 @@ static const char *validate(void)
 	CHECK(num_ok(field("fx_speed"), LED_SPEED_MIN, LED_SPEED_MAX) ? NULL : "10-400",
 	      "Effect speed");
 	CHECK(num_ok(field("fx_reverse"), 0, 1) ? NULL : "invalid", "Effect direction");
+	CHECK(num_ok(field("th_interval"), TH_INTERVAL_MIN, TH_INTERVAL_MAX) ? NULL : "10-3600",
+	      "Read interval");
+	CHECK(climate_parse_tenths(field("t_offset"), -TH_T_OFFSET_MAX, TH_T_OFFSET_MAX, &tv)
+		      ? "-10.0 to 10.0"
+		      : NULL,
+	      "Temperature offset");
+	CHECK(climate_parse_tenths(field("h_offset"), -TH_H_OFFSET_MAX, TH_H_OFFSET_MAX, &tv)
+		      ? "-20.0 to 20.0"
+		      : NULL,
+	      "Humidity offset");
 	CHECK(field("led_boot") && boot_policy_parse(field("led_boot")) >= 0 ? NULL : "invalid",
 	      "Light at power-on");
 	for (int i = 0; i < relay_count(); i++) {
@@ -495,8 +533,9 @@ static int save_all(void)
 {
 	static const char *const plain[] = {"host", "port", "user", "prefix", "discovery",
 					    "max_bri", "fade_ms", "led_count", "fx_speed", "fx_reverse",
-					    "led_boot", "fw_url"};
+					    "th_interval", "led_boot", "fw_url"};
 	int rc = save_wifi();
+	int32_t t = 0, h = 0;
 
 	for (size_t i = 0; i < ARRAY_SIZE(plain) && !rc; i++) {
 		rc = app_config_save(plain[i], field(plain[i]));
@@ -509,6 +548,10 @@ static int save_all(void)
 		snprintf(key, sizeof(key), "relay%d_auto", i + 1);
 		rc = rc ?: app_config_save(key, field(key));
 	}
+	/* Offsets are stored in tenths: "-1.5" → "-15". */
+	climate_parse_tenths(field("t_offset"), -TH_T_OFFSET_MAX, TH_T_OFFSET_MAX, &t);
+	climate_parse_tenths(field("h_offset"), -TH_H_OFFSET_MAX, TH_H_OFFSET_MAX, &h);
+	rc = rc ?: climate_set_offsets((int16_t)t, (int16_t)h);
 	if (!rc && *field("mpass")) {
 		rc = app_config_save("pass", field("mpass"));
 	}

@@ -17,6 +17,7 @@ struct app_config app_cfg = {
 	.led_fade_ms = CONFIG_APP_LED_TRANSITION_MS,
 	.led_count = CONFIG_APP_LED_COUNT,
 	.led_speed = CONFIG_APP_LED_FX_SPEED,
+	.th_interval_s = CONFIG_APP_TH_INTERVAL,
 	.led_boot = BOOT_LAST,
 	.fw_url = CONFIG_APP_FW_URL,
 	/* relay_boot: all BOOT_OFF (0), never switch mains loads on by surprise */
@@ -85,6 +86,25 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 
 		if (rc == 0) {
 			app_cfg.led_reverse = port[0] == '1';
+		}
+		return rc;
+	} else if (!strcmp(key, "th_interval")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			app_cfg.th_interval_s =
+				CLAMP(strtoul(port, NULL, 10), TH_INTERVAL_MIN, TH_INTERVAL_MAX);
+		}
+		return rc;
+	} else if (!strcmp(key, "t_offset") || !strcmp(key, "h_offset")) {
+		bool t = key[0] == 't';
+		int32_t max = t ? TH_T_OFFSET_MAX : TH_H_OFFSET_MAX;
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+
+		if (rc == 0) {
+			int16_t v = (int16_t)CLAMP(strtol(port, NULL, 10), -max, max);
+
+			*(t ? &app_cfg.t_offset : &app_cfg.h_offset) = v;
 		}
 		return rc;
 	} else if (!strcmp(key, "fade_ms")) {

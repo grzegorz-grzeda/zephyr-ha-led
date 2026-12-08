@@ -9,6 +9,10 @@
  * 15), JTAG (4-7), USB (12, 13), UART0 (16, 17), flash (24-30) pins, and
  * none used by the board's SPI2/I2C0 (2, 6, 7, 10).
  *
+ * Optional SHT3x temperature/humidity sensor on I2C0 (SDA GPIO6, SCL GPIO7,
+ * the board's default pins), at 0x44 (ADDR low) or 0x45: both are declared,
+ * the app uses whichever answers at boot.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -47,6 +51,21 @@
 				 LED_COLOR_ID_RED
 				 LED_COLOR_ID_BLUE>;
 		reset-delay = <500>;
+	};
+};
+
+&i2c0 {
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+
+	sht3x_44: sht3xd@44 {
+		compatible = "sensirion,sht3xd";
+		reg = <0x44>;
+	};
+
+	sht3x_45: sht3xd@45 {
+		compatible = "sensirion,sht3xd";
+		reg = <0x45>;
 	};
 };
 

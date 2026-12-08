@@ -21,6 +21,7 @@ int main(void)
 
 	led_init();
 	relay_init();
+	climate_init();
 	button_init();
 	wifi_start();
 	web_start();
