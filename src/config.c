@@ -16,6 +16,7 @@ struct app_config app_cfg = {
 	.led_max_pct = CONFIG_APP_LED_MAX_BRIGHTNESS_PCT,
 	.led_fade_ms = CONFIG_APP_LED_TRANSITION_MS,
 	.led_boot = BOOT_LAST,
+	.fw_url = CONFIG_APP_FW_URL,
 	/* relay_boot: all BOOT_OFF (0), never switch mains loads on by surprise */
 };
 
@@ -91,6 +92,8 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 			return 0;
 		}
 		return -ENOENT;
+	} else if (!strcmp(key, "fw_url")) {
+		return read_str(len, read_cb, cb_arg, app_cfg.fw_url, sizeof(app_cfg.fw_url));
 	} else if (!strcmp(key, "user")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.mqtt_user, sizeof(app_cfg.mqtt_user));
 	} else if (!strcmp(key, "pass")) {

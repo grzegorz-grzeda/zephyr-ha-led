@@ -3,7 +3,7 @@
 - **Device ID**: the chip's hardware ID (Wi-Fi MAC) in lowercase hex; names topics, HA entity and mDNS host.
 - **Discovery**: Home Assistant MQTT discovery; the retained config message that creates the light entity.
 - **Effect**: an animation rendered on the device (e.g. Rainbow), chosen from HA's effect list.
-- **FOTA**: firmware update over the network: SMP upload to slot 1, MCUboot swap, self-confirm.
+- **FOTA**: firmware update over the network: SMP upload from a PC or HTTP download from HA into slot 1, MCUboot swap, confirm after MQTT.
 - **Relay**: one of the four GPIO outputs driving an SSR input; a switch in Home Assistant.
 - **SMP**: Simple Management Protocol (MCUmgr), here over UDP port 1337.
 - **Default fade**: the transition used when a command gives none (`app/fade_ms`).

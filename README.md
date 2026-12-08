@@ -19,10 +19,10 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Button | BOOT (GPIO9): short press toggles the light, 10 s hold = factory reset |
 | Timers | Auto-off per relay (stored, HA number), one-shot `relay <n> on <s>` in the shell |
 | Health | Task watchdog (system work queue, MQTT thread) on the hardware one; a new image is confirmed only after it reaches the broker |
-| Updates | HA update entity: installed version vs. the latest GitHub release; HA Restart button |
+| Updates | HA update entity: installed version vs. the latest GitHub release, **Install** downloads it over HTTP from HA; HA Restart button |
 | LED | `led_strip` API, WS2812 over I2S, devicetree overlay |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
-| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag` |
+| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `diag`, `fota` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
 > **Not for production.** Images are signed with MCUboot's public development key, SMP
@@ -124,8 +124,27 @@ reason other than `software` / `power-on`, point at crashes or power trouble; a 
 about -75 dBm explains flaky FOTA. `diag` in the shell prints the same JSON.
 
 HA also gets a **Restart** button (device configuration) and a **Firmware** update entity:
-installed version from `zled/<id>/version`, latest from the retained `zled/latest`. The device
-can't reach GitHub, so let HA fetch the latest release and publish it:
+installed version and install progress from `zled/<id>/version`, latest from the retained
+`zled/latest`.
+
+### Update from Home Assistant
+
+**Install** on the Firmware entity makes the device download `app/fw_url` over plain HTTP,
+write it to slot 1 and reboot into it; HA shows the progress. The device does no TLS (no CA
+certificates to age, no clock needed): HA fetches the release from GitHub and serves it
+from `/config/www` as `/local/`. MCUboot checks the image signature either way.
+
+1. On the device, point it at HA (stored; the default is `homeassistant.local:8123`):
+
+   ```
+   fota url http://homeassistant.home.arpa:8123/local/zled/zephyr-ha-led.signed.bin
+   ```
+
+2. In HA: create `/config/www` (restart HA if it didn't exist; `/local/` is served only
+   then) and add the **Downloader** integration with download folder `www`.
+3. Add the release check (`configuration.yaml` + an automation). It downloads the release
+   asset `zephyr-ha-led-v<version>.signed.bin` to `/config/www/zled/` and only then publishes
+   the version, so Install never fetches a missing file:
 
 ```yaml
 # configuration.yaml
@@ -135,6 +154,7 @@ rest_command:
 
 # automation
 alias: zled latest release
+mode: single
 triggers:
   - trigger: homeassistant
     event: start
@@ -143,14 +163,34 @@ triggers:
 actions:
   - action: rest_command.zled_latest_release
     response_variable: rel
+  - variables:
+      ver: "{{ rel.content.tag_name | replace('v', '') }}"
+  - condition: template
+    # skip when this release is already downloaded and published
+    value_template: >-
+      {{ rel.status == 200 and
+         ver != state_attr('update.zled_<id>_firmware', 'latest_version') }}
+  - action: downloader.download_file
+    data:
+      url: "https://github.com/grzegorz-grzeda/zephyr-ha-led/releases/download/v{{ ver }}/zephyr-ha-led-v{{ ver }}.signed.bin"
+      subdir: zled
+      filename: zephyr-ha-led.signed.bin
+      overwrite: true
+  - wait_for_trigger:
+      - trigger: event
+        event_type: downloader_download_completed
+    timeout: "00:05:00"
+    continue_on_timeout: false
   - action: mqtt.publish
     data:
       topic: zled/latest
       retain: true
-      payload: "{{ rel.content.tag_name | replace('v', '') }}"
+      payload: "{{ ver }}"
 ```
 
-HA then shows "Update available" with a link to the release; install it with SMP (below).
+Without HA, `fota http://<host>/<file>` in the shell does the same from any HTTP server
+(`python3 -m http.server`). A failed download (HTTP error, timeout, short file) leaves the
+running image alone. The whole update takes about 20 s download + 25 s swap.
 
 ### Effects and transitions
 
@@ -199,7 +239,8 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `zled/<id>/relay/<n>/auto` | out, retained | auto-off seconds, `0` = never |
 | `zled/<id>/relay/<n>/auto/set` | in | seconds |
 | `homeassistant/update/zled_<id>/config` | out, retained | HA discovery |
-| `zled/<id>/version` | out, retained | `0.7.0` |
+| `zled/<id>/version` | out, retained | `{"installed_version":"0.8.0","in_progress":false}`, during FOTA `"in_progress":true,"update_percentage":40` |
+| `zled/<id>/update/install` | in | `install`: HTTP FOTA from `app/fw_url` |
 | `zled/latest` | in (HA), retained | latest release, e.g. `0.7.0` |
 | `homeassistant/button/zled_<id>_restart/config` | out, retained | HA discovery |
 | `zled/<id>/restart` | in | `PRESS`: reboot |
@@ -207,7 +248,7 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 
 The device appears in HA automatically (MQTT integration, discovery on).
 
-## FOTA over the network (SMP/UDP)
+## FOTA from a PC (SMP/UDP)
 
 With [smpmgr](https://github.com/intercreate/smpmgr) (`pip install smpmgr`):
 

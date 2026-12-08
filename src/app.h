@@ -19,6 +19,7 @@ struct app_config {
 	uint8_t led_boot;     /* boot policy, enum boot_policy */
 	uint8_t relay_boot[8];
 	uint32_t relay_auto_s[8]; /* auto-off after this many seconds, 0 = never */
+	char fw_url[128];          /* HTTP FOTA image, e.g. served by HA's /local/ */
 };
 
 /* What a light or relay does at power-on. */
@@ -100,5 +101,10 @@ void mqtt_ha_start(void);
 void mqtt_ha_state_changed(void);
 void mqtt_ha_relay_changed(int idx);
 void mqtt_ha_relay_auto_changed(int idx);
+/* FOTA progress for HA's update entity: 0-100 %, -1 = done or failed. */
+void mqtt_ha_fota_progress(int pct);
+
+/* HTTP FOTA (fota.c): download `url` (NULL = app/fw_url) to slot 1, test-boot it. */
+int fota_start(const char *url);
 
 #endif

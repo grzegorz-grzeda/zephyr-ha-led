@@ -9,7 +9,8 @@
  *   <prefix>/<id>/relay/<n>/set     ON/OFF from HA
  *   <prefix>/<id>/relay/<n>/auto    auto-off seconds, 0 = never (retained)
  *   <prefix>/<id>/relay/<n>/auto/set  new auto-off from HA
- *   <prefix>/<id>/version  installed firmware version (retained)
+ *   <prefix>/<id>/version  {"installed_version":..,"in_progress":..} (retained)
+ *   <prefix>/<id>/update/install  "install" from HA: HTTP FOTA from app/fw_url
  *   <prefix>/latest        latest released version, published by HA (retained)
  *   <prefix>/<id>/restart  PRESS from HA: reboot
  *   <discovery>/light/zled_<id>/config            light discovery (retained)
@@ -58,7 +59,7 @@ static struct mqtt_topic will_topic;
 static char t_base[64], t_status[96], t_state[96], t_set[96], t_config[128], t_diag[96];
 static char t_relay_set[96]; /* <base>/relay/+/set */
 static char t_relay_auto_set[96]; /* <base>/relay/+/auto/set */
-static char t_version[96], t_restart[96];
+static char t_version[96], t_restart[96], t_install[96];
 static int wdt_ch = -1;
 static char payload[768];
 
@@ -67,6 +68,8 @@ static atomic_t online;
 static atomic_t state_dirty;
 static atomic_t relay_dirty; /* bit per relay */
 static atomic_t relay_auto_dirty; /* bit per relay */
+static atomic_t fota_pct = ATOMIC_INIT(-1);
+static atomic_t version_dirty;
 static bool connected, closed;
 
 /* ---- JSON command from HA ---- */
@@ -262,6 +265,22 @@ static int publish_relay_auto_discovery(int idx)
 	return publish(topic, payload, true);
 }
 
+static int publish_version(void)
+{
+	int pct = (int)atomic_get(&fota_pct);
+
+	if (pct < 0) {
+		snprintf(payload, sizeof(payload),
+			 "{\"installed_version\":\"%s\",\"in_progress\":false}",
+			 APP_VERSION_STRING);
+	} else {
+		snprintf(payload, sizeof(payload),
+			 "{\"installed_version\":\"%s\",\"in_progress\":true,"
+			 "\"update_percentage\":%d}", APP_VERSION_STRING, pct);
+	}
+	return publish(t_version, payload, true);
+}
+
 static int publish_update_discovery(void)
 {
 	const char *id = app_device_id();
@@ -273,9 +292,10 @@ static int publish_update_discovery(void)
 		 "\"entity_category\":\"diagnostic\",\"device_class\":\"firmware\","
 		 "\"state_topic\":\"%s\",\"latest_version_topic\":\"%s/latest\","
 		 "\"release_url\":\"" RELEASES "\",\"title\":\"zephyr-ha-led\","
+		 "\"command_topic\":\"%s\",\"payload_install\":\"install\","
 		 "\"availability_topic\":\"%s\","
 		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
-		 id, t_version, app_cfg.topic_prefix, t_status, id);
+		 id, t_version, app_cfg.topic_prefix, t_install, t_status, id);
 	int rc = publish(topic, payload, true);
 
 	snprintf(topic, sizeof(topic), "%s/button/zled_%s_restart/config",
@@ -360,6 +380,8 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 	int relay_auto = is_set ? -1 : relay_topic_index(&p->message.topic.topic, "/auto/set");
 	bool restart = p->message.topic.topic.size == strlen(t_restart) &&
 		       !memcmp(p->message.topic.topic.utf8, t_restart, strlen(t_restart));
+	bool install = p->message.topic.topic.size == strlen(t_install) &&
+		       !memcmp(p->message.topic.topic.utf8, t_install, strlen(t_install));
 
 	/* Always drain the payload; keep it only if it fits. */
 	for (uint32_t left = len; left > 0;) {
@@ -389,6 +411,11 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		/* HA may send "300.0" */
 		if (end != buf && (*end == '\0' || *end == '.')) {
 			relay_set_auto(relay_auto, secs);
+		}
+	} else if (install && !strcmp(buf, "install")) {
+		LOG_INF("install requested over MQTT");
+		if (fota_start(NULL)) {
+			LOG_WRN("FOTA already running");
 		}
 	} else if (restart && !strcmp(buf, "PRESS")) {
 		LOG_WRN("restart requested over MQTT");
@@ -480,6 +507,7 @@ static int on_connected(void)
 		{.topic = utf8(t_relay_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_relay_auto_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_restart), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_install), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 	};
 	struct mqtt_subscription_list list = {
 		.list = subs, .list_count = ARRAY_SIZE(subs), .message_id = 1};
@@ -496,7 +524,7 @@ static int on_connected(void)
 	}
 	rc = rc ?: publish(t_status, "online", true);
 	rc = rc ?: publish_diag();
-	rc = rc ?: publish(t_version, APP_VERSION_STRING, true);
+	rc = rc ?: publish_version();
 	rc = rc ?: publish_state();
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
 		rc = publish_relay(i);
@@ -540,6 +568,9 @@ static void session(void)
 			rc = publish_diag();
 			next_diag += DIAG_MS;
 		}
+		if (rc == 0 && ready && atomic_cas(&version_dirty, 1, 0)) {
+			rc = publish_version();
+		}
 		if (rc == 0 && ready && atomic_cas(&state_dirty, 1, 0)) {
 			rc = publish_state();
 		}
@@ -571,6 +602,7 @@ static void mqtt_thread(void)
 	snprintf(t_relay_auto_set, sizeof(t_relay_auto_set), "%s/relay/+/auto/set", t_base);
 	snprintf(t_version, sizeof(t_version), "%s/version", t_base);
 	snprintf(t_restart, sizeof(t_restart), "%s/restart", t_base);
+	snprintf(t_install, sizeof(t_install), "%s/update/install", t_base);
 	wdt_ch = health_wdt_add(WDT_MS, "mqtt");
 	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
 		 app_cfg.discovery_prefix, id);
@@ -614,6 +646,12 @@ void mqtt_ha_state_changed(void)
 void mqtt_ha_relay_changed(int idx)
 {
 	atomic_set_bit(&relay_dirty, idx);
+}
+
+void mqtt_ha_fota_progress(int pct)
+{
+	atomic_set(&fota_pct, pct);
+	atomic_set(&version_dirty, 1);
 }
 
 void mqtt_ha_relay_auto_changed(int idx)

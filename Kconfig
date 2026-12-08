@@ -35,6 +35,13 @@ config APP_LED_TRANSITION_MS
 	  An explicit transition, 0 included, wins.
 	  Runtime: settings key app/fade_ms or shell `led fade <ms>`.
 
+config APP_FW_URL
+	string "Default HTTP FOTA image URL"
+	default "http://homeassistant.local:8123/local/zled/zephyr-ha-led.signed.bin"
+	help
+	  Plain HTTP on the LAN; Home Assistant serves /config/www as /local/.
+	  Runtime: settings key app/fw_url or shell `fota url <url>`.
+
 endmenu
 
 source "Kconfig.zephyr"

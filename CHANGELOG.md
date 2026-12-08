@@ -3,6 +3,19 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.8.0] - 2026-12-08
+
+### Added
+
+- FOTA from Home Assistant: **Install** on the Firmware entity downloads `app/fw_url` over
+  plain HTTP (HA serves the GitHub release from `/config/www`), writes slot 1, test-boots it;
+  progress in the update entity. No TLS on the device.
+- Shell `fota [url]` and `fota url [default]`; setting `app/fw_url` (`APP_FW_URL`).
+
+### Changed
+
+- `zled/<id>/version` is JSON (`installed_version`, `in_progress`, `update_percentage`).
+
 ## [0.7.0] - 2026-12-08
 
 ### Added

@@ -14,4 +14,5 @@ target_sources(app PRIVATE
 	src/diag.c
 	src/button.c
 	src/health.c
+	src/fota.c
 )
