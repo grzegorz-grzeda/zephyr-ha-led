@@ -9,6 +9,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 - CI: actions bumped to Node 24 versions (checkout v7, setup-python v7, upload-artifact v7,
   download-artifact v8).
+- CI: SBOM step drops the deprecated `west spdx --init` and the CMake re-run.
 
 ## [0.9.0] - 2026-12-08
 

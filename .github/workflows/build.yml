@@ -45,12 +45,8 @@ jobs:
         run: west build -b "$BOARD" --sysbuild zephyr-ha-led -d build
 
       - name: SBOM (SPDX)
-        run: |
-          # The app's image dir exists only after the sysbuild configure:
-          # init the CMake file API there, re-run CMake, then walk the build.
-          west spdx --init -d build/zephyr-ha-led
-          cmake build/zephyr-ha-led
-          west spdx -d build/zephyr-ha-led -s build/spdx
+        # CONFIG_BUILD_OUTPUT_META makes the build request the CMake file API itself.
+        run: west spdx -d build/zephyr-ha-led -s build/spdx
 
       - name: Collect artifacts
         run: |
