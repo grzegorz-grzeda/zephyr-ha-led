@@ -41,7 +41,7 @@ jobs:
           echo "VERSION file: $v, tag: ${GITHUB_REF_NAME}"
           test "v$v" = "${GITHUB_REF_NAME}"
 
-      - name: Build (sysbuild: MCUboot + app)
+      - name: "Build (sysbuild: MCUboot + app)"
         run: west build -b "$BOARD" --sysbuild zephyr-ha-led -d build
 
       - name: SBOM (SPDX)
