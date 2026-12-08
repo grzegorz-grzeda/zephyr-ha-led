@@ -12,12 +12,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <zephyr/kernel.h>
+#include <zephyr/app_version.h>
 #include <zephyr/dfu/flash_img.h>
 #include <zephyr/dfu/mcuboot.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/http/client.h>
 #include <zephyr/net/socket.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/task_wdt/task_wdt.h>
 
@@ -35,11 +37,41 @@ static struct flash_img_context img;
 static uint8_t recv_buf[1024];
 static int wdt_ch = -1;
 
+#define IMG_MAGIC   0x96f3b83dU
+#define IMG_HDR_LEN 24 /* magic .. version major/minor/revision */
+
 struct dl {
 	size_t total, done;
 	int last_pct;
 	int err;
+	uint8_t hdr[IMG_HDR_LEN];
+	size_t hdr_len;
 };
+
+/*
+ * MCUboot image header: magic (u32), load address (u32), header size (u16),
+ * TLV size (u16), image size (u32), flags (u32), version: major (u8),
+ * minor (u8), revision (u16), little endian. MCUboot refuses older images
+ * anyway (downgrade prevention); checking here fails fast, without a reboot.
+ */
+static int check_header(const uint8_t *h)
+{
+	uint32_t magic = sys_get_le32(h);
+	uint32_t new_ver = ((uint32_t)h[20] << 24) | ((uint32_t)h[21] << 16) | sys_get_le16(&h[22]);
+	uint32_t cur_ver = ((uint32_t)APP_VERSION_MAJOR << 24) | (APP_VERSION_MINOR << 16) |
+			   APP_PATCHLEVEL;
+
+	if (magic != IMG_MAGIC) {
+		LOG_ERR("not an MCUboot image");
+		return -EINVAL;
+	}
+	LOG_INF("image version %u.%u.%u", h[20], h[21], sys_get_le16(&h[22]));
+	if (new_ver < cur_ver) {
+		LOG_ERR("older than the running %s: no downgrades", APP_VERSION_STRING);
+		return -EPERM;
+	}
+	return 0;
+}
 
 /* http://host[:port]/path → parts; 0 or -EINVAL */
 static int parse_url(char *u, char **host, char **port, char **path)
@@ -81,6 +113,18 @@ static int on_response(struct http_response *rsp, enum http_final_call final, vo
 	if (!d->total && rsp->content_length) {
 		d->total = rsp->content_length;
 		LOG_INF("downloading %zu bytes", d->total);
+	}
+	if (rsp->body_frag_start && rsp->body_frag_len && d->hdr_len < IMG_HDR_LEN) {
+		size_t n = MIN(IMG_HDR_LEN - d->hdr_len, rsp->body_frag_len);
+
+		memcpy(&d->hdr[d->hdr_len], rsp->body_frag_start, n);
+		d->hdr_len += n;
+		if (d->hdr_len == IMG_HDR_LEN) {
+			d->err = check_header(d->hdr);
+			if (d->err) {
+				return d->err;
+			}
+		}
 	}
 	if (rsp->body_frag_start && rsp->body_frag_len) {
 		int rc = flash_img_buffered_write(&img, rsp->body_frag_start,
