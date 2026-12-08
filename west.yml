@@ -19,4 +19,5 @@ manifest:
           - mbedtls
           - mcuboot
           - picolibc
+          - tf-psa-crypto
           - zcbor
