@@ -275,7 +275,10 @@ static void render_form(const char *msg)
 	out("</nav>");
 
 	section(0);
-	out("<div class=c><h2>Device</h2><table id=st></table></div>"
+	out("<div class=c><h2>Device</h2><table id=st></table>"
+	    "<div class=bt><button form=tk class=b2 name=act value=identify>Identify</button></div>");
+	out_hint("Blinks the LEDs white for 2 s, to find this board. Nothing is saved.");
+	out("</div>"
 	    "<script>function e(s){return String(s).replace(/[&<>\"']/g,function(c){"
 	    "return '&#'+c.charCodeAt(0)+';'})}var d=%s,u=d.uptime,r=Math.max(0,Math.min(100,2*(d.rssi+100))),"
 	    "R=[['Device ID','%s'],['Firmware','%s'],['Network',e(d.ssid||'—')],"
@@ -338,8 +341,6 @@ static void render_form(const char *msg)
 	    "</select></label>",
 	    app_cfg.led_reverse ? "" : " selected", app_cfg.led_reverse ? " selected" : "");
 	out_policy("At power-on", "led_boot", app_cfg.led_boot);
-	out("<div class=bt><button form=tk class=b2 name=act value=identify>Identify</button></div>");
-	out_hint("Blinks the LEDs white for 2 s, to find this board. Nothing is saved.");
 	out("</div>");
 
 	section(4);

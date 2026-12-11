@@ -5,6 +5,13 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-11
+
+### Changed
+
+- **Identify** on the configuration page moved from the Light tab to Status, under the
+  device table.
+
 ## [0.20.0] - 2026-12-11
 
 ### Added
@@ -14,7 +21,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 - Home Assistant entities in the device's configuration: **Power-on behavior** (select:
   `off`, `on`, `last`), **Maximum output** (number, 1-100 %), **Identify** (button, blinks
   white for 2 s).
-- **Identify** on the configuration page (Light tab): the same 2 s white blink, nothing
+- **Identify** on the configuration page (Light tab, Status since 0.20.1): the same 2 s white blink, nothing
   saved, no restart; the page answers 204 and stays as it is.
 
 ### Changed

@@ -343,7 +343,7 @@ An explicit `transition: 0` is always instant.
 (white if none), twice a second, then the light shows as before: a flash changes nothing,
 the rest of that command is not applied, and any other command ends it early. HA's
 **Identify** button blinks white for 2 s, and so does **Identify** on the configuration
-page (Light tab: nothing saved, no restart, the page stays as it is); in the shell `led flash [short|long]` blinks
+page (Status tab: nothing saved, no restart, the page stays as it is); in the shell `led flash [short|long]` blinks
 the light's own color.
 
 ```yaml
