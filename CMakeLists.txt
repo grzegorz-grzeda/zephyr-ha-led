@@ -21,6 +21,8 @@ target_sources(app PRIVATE
 	src/clock.c
 	src/tz.c
 	src/progress.c
+	src/tenths.c
+	src/policy.c
 	src/light_json.c
 	src/smp_hooks.c
 )

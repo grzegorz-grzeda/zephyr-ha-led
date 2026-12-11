@@ -37,6 +37,8 @@ MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image s
 | `clock.c` | SNTP thread (DHCP's server, then `app/ntp`), local time from `app/tz`, `clock` shell |
 | `tz.c` | POSIX TZ parser and civil-time math, no Zephyr dependencies (host-testable) |
 | `progress.c` | Progress bar math and parsing, no Zephyr dependencies (host-testable) |
+| `tenths.c` | Tenths as text (`-1.5`), climate readings and offsets; unit-tested |
+| `policy.c` | Boot policies (off/on/last) of the light and relays; unit-tested |
 | `light_json.c` | The light's JSON: commands (MQTT `set`, HTTP API) and state |
 | `relay.c` | Relay outputs, boot policies, auto-off timers |
 | `button.c` | BOOT button: toggle, 10 s factory reset (erase storage) |

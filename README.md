@@ -27,7 +27,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Clock | SNTP (router's server from DHCP, else `pool.ntp.org`), POSIX time zone with daylight saving, real-time log timestamps |
 | Climate | Optional Sensirion SHT3x on I2C (GPIO6/7): temperature and humidity in HA, offsets, read interval |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
-| CI/CD | GitHub Actions: build on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
+| CI/CD | GitHub Actions: build and unit tests (`native_sim`) on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `clock`, `diag`, `fota`, `web` |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
@@ -45,6 +45,13 @@ git clone https://github.com/grzegorz-grzeda/zephyr-ha-led
 west init -l zephyr-ha-led && west update && west blobs fetch hal_espressif
 west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild zephyr-ha-led -d build
 west flash -d build --esp-device /dev/ttyACM0
+```
+
+Unit tests of the pure logic (TZ, progress bar, number parsing, boot policies) run on the
+host, no board needed:
+
+```sh
+west twister -T zephyr-ha-led/tests -p native_sim/native/64
 ```
 
 It also builds inside an existing Zephyr workspace (e.g. as `apps/zephyr-ha-led`) at a

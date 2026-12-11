@@ -5,6 +5,18 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+### Added
+
+- Unit tests on `native_sim` (`tests/unit`, ztest, run by twister in CI; a release now
+  needs them green): POSIX TZ against glibc around every daylight-saving change of 15
+  zones (1970, 2020-2031, 2099-2100), the progress bar, tenths parsing for the climate
+  offsets, boot policies.
+
+### Changed
+
+- `climate_format`/`climate_parse_tenths` moved to `tenths.c`, boot policies to
+  `policy.c` (no kernel calls, so the tests build them). No behavior change.
+
 ## [0.19.1] - 2026-12-11
 
 ### Fixed

@@ -12,7 +12,7 @@ source: v0.1.0-v0.12.1 development sessions
 
 # Build, flash, test and release on real boards
 
-How to work on this firmware without breaking the owner's two boards: the commands, how each feature was verified on hardware, and the traps already hit. There are no automated tests yet (ISSUE-0002), so hardware checks are the evidence.
+How to work on this firmware without breaking the owner's two boards: the commands, how each feature was verified on hardware, and the traps already hit. Unit tests (`tests/unit`, `west twister -T tests -p native_sim/native/64`) cover the pure logic; everything that touches Wi-Fi, MQTT, HTTP or the LEDs still needs the hardware checks below.
 
 ## Environment
 
@@ -52,12 +52,12 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
   - a good POST (`Origin: http://<ip>`) gives 200 "Saved", the device reboots and reconnects to Wi-Fi and MQTT (proves the secrets were kept).
 - **Setup mode**: `web setup` on the shell opens the AP without erasing anything (reboots after 15 min). The PC has no Wi-Fi: the phone flow is the owner's test.
 - **Climate**: no board has an SHT3x yet; without one `climate` prints `no SHT3x` and HA gets no climate entities. With one (GPIO6/7, restart after connecting) `climate` prints a reading and `zled/<id>/climate` follows every `app/th_interval` s.
-- **Clock**: about 15 s after boot the log shows `clock: <local time> from <server>`; `clock` prints the time and the last sync, `diag` has `"time"` and `"synced"`. `clock tz bogus` must be refused. `tz.c` changes: build it on the host with a test comparing `tz_offset` to glibc `localtime_r` over 1970-2100 for several zones (glibc differs only before 1970 and for all-year DST across New Year).
+- **Clock**: about 15 s after boot the log shows `clock: <local time> from <server>`; `clock` prints the time and the last sync, `diag` has `"time"` and `"synced"`. `clock tz bogus` must be refused. `tz.c` changes: the unit tests compare it to glibc at every DST change of 15 zones; add a zone to `tests/unit/tools/tz_vectors.c` and regenerate `tz_vectors.h` (glibc answers a DST zone without rules from the host's `posixrules`, so those are tested against the explicit US rule instead).
 - **Settings over SMP**: `scripts/smp_setting.py <ip> fade_ms <current value>` stores; `pass`, `api_token`, `led_pin 5`, `tz bogus` must give `EACCESSDENIED`. Write only values the board already has, unless the owner asked for a change.
 - **Offline before restart**: with the serial console open, `smpmgr --ip <ip> os reset` must log `restart: requested over SMP`, then `told the broker: offline`, then the reboot.
 - **Restart watch**: `curl http://<ip>/alive` changes after every boot. The saved page's script: serve a copy with a fake `/alive` (old ID, then a new one; or the old one forever) and check it returns to `/`, and shows the 30 s and 90 s notes (thresholds shortened in the copy).
 - **Token buttons**: on the throw-away auth-bypass image, `curl -d "csrf=<csrf from />&act=token_new" http://<ip>/save` must show a 32-hex token and `/api/light` then answers 401 (on); `act=token_off` shows "The HTTP API is off" and 403 after. The shell's `web token new` does not cover the page's path.
-- **Progress and HTTP API**: `led progress 30` and `led fx` (Progress marked). Make a throw-away token with `web token new` (it is the device's, not the owner's), then `curl` `/api/light`: 401 without it, `GET` gives the state, `POST {"progress":12.5}` 200, `{"progress":120}`/unknown effect/garbage 400 and nothing changes. Finish with `web token off` (403 after) so the owner makes their own. `progress.c` changes: host test with gcc (fill per LED, monotonic, parse/format).
+- **Progress and HTTP API**: `led progress 30` and `led fx` (Progress marked). Make a throw-away token with `web token new` (it is the device's, not the owner's), then `curl` `/api/light`: 401 without it, `GET` gives the state, `POST {"progress":12.5}` 200, `{"progress":120}`/unknown effect/garbage 400 and nothing changes. Finish with `web token off` (403 after) so the owner makes their own. `progress.c` changes: `tests/unit/src/test_progress.c`.
 - **Watchdog**: `diag hang` blocks the system work queue; expect a reboot after about 10 s and reset cause `watchdog: sysworkq`.
 - **Downgrade prevention**: HTTP FOTA of an older image is refused before writing; an older image marked for test over SMP is erased by MCUboot.
 - **mDNS**: a query from an ephemeral port gets TTL 10 s by design (RFC 6762 legacy unicast); the configured TTL (`CONFIG_MDNS_RESPONDER_TTL`, 120) applies to real mDNS queriers.
