@@ -425,6 +425,13 @@ zled() { curl -s -o /dev/null -H "Authorization: Bearer $ZLED_TOKEN" -d "$1" htt
 make && zled '{"effect":"None","color":{"r":0,"g":255,"b":0}}' || zled '{"effect":"None","color":{"r":255,"g":0,"b":0}}'
 ```
 
+To try it all at once (state, 401, 400, a progress bar, pass and fail, off):
+
+```bash
+read -rs ZLED_TOKEN && export ZLED_TOKEN
+scripts/zled-test.sh zled-404cca57c89c.local
+```
+
 HTTP is plain text: the token crosses your LAN unencrypted, like the admin password.
 
 ## FOTA from a PC (SMP/UDP)

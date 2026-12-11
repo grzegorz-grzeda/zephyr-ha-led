@@ -5,6 +5,10 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/zled-test.sh [host]`: tries the HTTP API with the token from `ZLED_TOKEN`.
+
 ## [0.19.0] - 2026-12-11
 
 ### Added
