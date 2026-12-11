@@ -32,15 +32,17 @@ MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image s
 | `main.c` | Boot order: config → settings load → diag → health → LED → relays → climate → clock → button → Wi-Fi → web → MQTT |
 | `config.c` | `app/*` settings → `app_cfg`; defaults from `Kconfig` |
 | `state.c` | Saved light and relay state, written 3 s after the last change |
-| `led.c` | WS2812 over I2S, 21 effects on a speed-scaled clock, HSV fades, gamma, output cap, LED count (ADR-0005) |
+| `led.c` | WS2812 over I2S, 22 effects (Progress bar included) on a speed-scaled clock, HSV fades, gamma, output cap, LED count (ADR-0005) |
 | `climate.c` | Optional SHT3x on I2C0: periodic single-shot reads, offsets, `climate` shell |
 | `clock.c` | SNTP thread (DHCP's server, then `app/ntp`), local time from `app/tz`, `clock` shell |
 | `tz.c` | POSIX TZ parser and civil-time math, no Zephyr dependencies (host-testable) |
+| `progress.c` | Progress bar math and parsing, no Zephyr dependencies (host-testable) |
+| `light_json.c` | The light's JSON: commands (MQTT `set`, HTTP API) and state |
 | `relay.c` | Relay outputs, boot policies, auto-off timers |
 | `button.c` | BOOT button: toggle, 10 s factory reset (erase storage) |
 | `wifi.c` | Connect to the stored network, retry; start setup mode when none |
 | `provision.c` | Setup mode: open AP `zled-<id>`, DHCP server, catch-all DNS, 15 min limit (ADR-0003) |
-| `web.c` | Configuration page and its access rules (ADR-0003) |
+| `web.c` | Configuration page and its access rules (ADR-0003), HTTP API `/api/light` (bearer token) |
 | `mqtt_ha.c` | MQTT client thread, HA discovery and commands, diagnostics, update entity |
 | `fota.c` | HTTP download into image-1, version check, test boot (ADR-0002) |
 | `health.c` | Task watchdog, deferred image confirmation (ADR-0004) |

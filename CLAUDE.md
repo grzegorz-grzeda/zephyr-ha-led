@@ -34,12 +34,13 @@ python3 apps/zephyr-ha-led/scripts/console.py --wait 3 "diag" "web"   # shell ov
 Zephyr app for the MuseLab nanoESP32-C6 (ESP32-C6, 8 MB flash), MCUboot (swap using offset) via sysbuild. One module per concern in `src/`, all sharing `app.h`:
 
 - `config.c` settings `app/*` → `struct app_config app_cfg` (strings in NVS, no NUL); `state.c` saved light/relay state (`state/*`, debounced).
-- `led.c` WS2812 over I2S (data on GPIO8 board LED **and** GPIO22 strip, same signal), effects, HSV fades, gamma, `app/led_count` of up to 300 (`LED_COUNT_MAX` = devicetree `chain-length`).
+- `led.c` WS2812 over I2S (data on GPIO8 board LED **and** GPIO22 strip, same signal), effects, HSV fades, gamma, `app/led_count` of up to 300 (`LED_COUNT_MAX` = devicetree `chain-length`). Progress bar math in `progress.c` (pure C, host-test it).
+- `light_json.c` the light's JSON, shared by MQTT `set` and the HTTP API; a bad value refuses the whole command.
 - `climate.c` optional SHT3x on I2C0 (GPIO6 SDA, GPIO7 SCL, 0x44 or 0x45, looked for at boot): read every `app/th_interval` s, offsets `app/t_offset`/`h_offset` in tenths; HA sensors only when present.
 - `clock.c` SNTP thread (DHCP option 42 server, then `app/ntp`, IPv4 only, every resolved address), hourly; `app/tz` POSIX TZ parsed by `tz.c` (pure C, host-test it with gcc against glibc). Log timestamps are realtime UTC.
 - `relay.c` 4 GPIO outputs with boot policies and auto-off; `button.c` BOOT (GPIO9): toggle / 10 s factory reset.
 - `wifi.c` auto-connect from stored credentials; with none, `provision.c` opens the open setup AP + DHCP + catch-all DNS.
-- `web.c` configuration page (Zephyr HTTP server, port 80): open to setup-AP clients, HTTP Basic `admin` otherwise; CSRF token + Origin check, login pause.
+- `web.c` configuration page (Zephyr HTTP server, port 80): open to setup-AP clients, HTTP Basic `admin` otherwise; CSRF token + Origin check, login pause. `/api/light` HTTP API with a bearer token (`app/api_token`, made on the Access tab or `web token new`). Header values need `CONFIG_HTTP_SERVER_MAX_HEADER_LEN` (128); longer ones are dropped silently.
 - `mqtt_ha.c` MQTT 3.1.1 + Home Assistant discovery (light, switches, numbers, sensors, update, button); confirms a new image after the first broker connection (`health.c`).
 - `fota.c` HTTP download into slot 1, header version check; `health.c` task watchdog; `diag.c` reset cause and link data.
 

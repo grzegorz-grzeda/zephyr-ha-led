@@ -157,6 +157,14 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 			web_set_admin(pass);
 		}
 		return rc;
+	} else if (!strcmp(key, "api_token")) {
+		char tok[33];
+		int rc = read_str(len, read_cb, cb_arg, tok, sizeof(tok));
+
+		if (rc == 0) {
+			web_set_token(tok);
+		}
+		return rc;
 	} else if (!strcmp(key, "prefix")) {
 		return read_str(len, read_cb, cb_arg, app_cfg.topic_prefix,
 				sizeof(app_cfg.topic_prefix));

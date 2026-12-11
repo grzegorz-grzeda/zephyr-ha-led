@@ -11,6 +11,11 @@
  * steps look equal; the output cap applies after it, on the physical output.
  * A delayed work item renders every TICK_MS while an effect runs or a fade
  * is in progress, and stops after.
+ *
+ * Progress is a bar: the share of the strip that matches the progress is lit
+ * in the color, the LED at its edge partly (progress.c). A new value slides
+ * the bar there over PROG_MS. Below 100 % the head LED pulses, so nearly done
+ * and done look different; empty or full, no frames run.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +30,7 @@
 #include <zephyr/shell/shell.h>
 
 #include "app.h"
+#include "progress.h"
 
 LOG_MODULE_REGISTER(led, LOG_LEVEL_INF);
 
@@ -60,6 +66,8 @@ enum {
 	FX_POLICE,
 	FX_SPARKLE,
 	FX_HEARTBEAT,
+	/* v0.16.0 */
+	FX_PROGRESS,
 	FX_COUNT,
 };
 
@@ -67,11 +75,13 @@ static const char *const fx_names[FX_COUNT] = {
 	"None", "Rainbow", "Breathe", "Chase", "Fire", "Candle", "Strobe", "Twinkle",
 	"Comet", "Theater", "Scanner", "Wipe", "Meteor rain", "Color cycle", "Aurora",
 	"Gradient", "Lava", "Sunrise", "Sunset", "Police", "Sparkle", "Heartbeat",
+	"Progress",
 };
 
 /* Sunrise and Sunset last this long at speed 100 %. */
 #define DAWN_MS    600000U
 #define METEORS    4
+#define PROG_MS    400
 
 /* Gamma 2.2: perceived level (0-255) → LED duty. Non-zero stays non-zero. */
 static const uint8_t gamma8[256] = {
@@ -109,6 +119,9 @@ static uint32_t fx_t, fx_step;
 static uint16_t head; /* Comet, Scanner: last head position */
 static int16_t meteor[METEORS]; /* head positions, -1 = none */
 static bool sunset_done;
+/* Progress bar: slides from prog_from to state.progress, from prog_start. */
+static uint16_t prog_from, prog_now;
+static int64_t prog_start;
 static uint32_t fade_ms;
 static uint32_t rng;
 static K_MUTEX_DEFINE(lock);
@@ -144,6 +157,31 @@ static uint8_t lerp8(uint8_t a, uint8_t b, uint32_t p1024)
 static bool fading(int64_t now)
 {
 	return fade_ms && now < fade_start + fade_ms;
+}
+
+static bool prog_moving(int64_t now)
+{
+	return now < prog_start + PROG_MS && prog_from != state.progress;
+}
+
+/* Where the bar stands at `now`: eased out, so it settles softly. */
+static uint16_t prog_at(int64_t now)
+{
+	if (!prog_moving(now)) {
+		return state.progress;
+	}
+	uint32_t q = (uint32_t)((now - prog_start) * 1024 / PROG_MS);
+	uint32_t e = 1024 - (1024 - q) * (1024 - q) / 1024;
+	int32_t d = (int32_t)state.progress - prog_from;
+
+	return (uint16_t)(prog_from + d * (int32_t)e / 1024);
+}
+
+/* Effects that change on their own; the rest only while fading or sliding.
+ * Progress pulses its head while it is neither empty nor full. */
+static bool animated(uint8_t fx)
+{
+	return fx == FX_PROGRESS ? progress_head(N, state.progress) >= 0 : fx != FX_NONE;
 }
 
 
@@ -522,6 +560,13 @@ static void effect_pixel(size_t p, uint32_t t, const struct shown *base, struct 
 		*level = (uint8_t)(25 + MAX(pulse(ph, 230), pulse(ph - 220, 150)));
 		break;
 	}
+	case FX_PROGRESS: /* a bar as long as the progress, its edge LED partly lit */
+		*level = progress_level(p, N, prog_now);
+		/* Under 100 % the head pulses (38-100 %, ~1.5 s): running, not done. */
+		if ((int)p == progress_head(N, prog_now)) {
+			*level = (uint8_t)(*level * (96U + sin8(t / 6) * 159U / 255U) / 255U);
+		}
+		break;
 	default:
 		break;
 	}
@@ -536,7 +581,10 @@ static uint8_t out(uint8_t c, uint8_t level, uint8_t bri)
 {
 	uint8_t perceived = (uint8_t)((uint32_t)c * level * bri / (255U * 255U));
 
-	return (uint8_t)(gamma8[perceived] * app_cfg.led_max_pct / 100U);
+	uint32_t duty = (uint32_t)gamma8[perceived] * app_cfg.led_max_pct;
+
+	/* Rounded, and lit stays lit: a low cap must not turn dim levels off. */
+	return duty ? (uint8_t)MAX((duty + 50U) / 100U, 1U) : 0;
 }
 
 /* Render the frame for `now`. Returns true while more frames are needed. */
@@ -547,6 +595,7 @@ static bool render(int64_t now)
 	uint32_t dt = (uint32_t)MIN(now - last_frame, 200);
 
 	last_frame = now;
+	prog_now = prog_at(now);
 	fx_t += dt * app_cfg.led_speed / 100;
 	effect_frame();
 	if (state.effect == FX_SUNSET && state.on && fx_t >= DAWN_MS) {
@@ -573,7 +622,7 @@ static bool render(int64_t now)
 	if (rc) {
 		LOG_ERR("LED update failed: %d", rc);
 	}
-	return fading(now) || (state.effect != FX_NONE && s.bri > 0);
+	return fading(now) || prog_moving(now) || (animated(state.effect) && s.bri > 0);
 }
 
 static void tick_handler(struct k_work *work)
@@ -634,10 +683,20 @@ int led_set_fade(const struct led_state *s, uint32_t transition_ms)
 	if (s->effect != state.effect || (s->on && !state.on)) {
 		fx_reset();
 	}
-	if (!fading(now) && !(state.effect != FX_NONE && to.bri > 0)) {
+	if (!fading(now) && !(animated(state.effect) && to.bri > 0)) {
 		last_frame = now; /* no frames ran: don't count the idle time */
 	}
+	/* The bar slides from where it stands; into Progress, or on, from empty. */
+	bool fill = s->effect == FX_PROGRESS &&
+		    (state.effect != FX_PROGRESS || (s->on && !state.on));
+	uint16_t at = fill ? 0 : prog_at(now);
+
 	state = *s;
+	state.progress = MIN(state.progress, PROGRESS_MAX);
+	if (fill || at != state.progress) {
+		prog_from = at;
+		prog_start = now;
+	}
 	if (state.effect >= FX_COUNT) {
 		state.effect = FX_NONE;
 	}
@@ -741,7 +800,7 @@ int led_set_max_pct(uint8_t pct)
 }
 
 /*
- * Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] |
+ * Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] | progress [%] |
  * max [1-100] | speed [10-400] | reverse [on|off] | count [1-300] | fade [ms] |
  * boot [off|on|last]. Without [ms] changes use the default fade.
  */
@@ -800,6 +859,26 @@ static int cmd_fx(const struct shell *sh, size_t argc, char **argv)
 	for (int i = 0; i < FX_COUNT; i++) {
 		shell_print(sh, "%c %s", i == s.effect ? '*' : ' ', fx_names[i]);
 	}
+	return 0;
+}
+
+static int cmd_progress(const struct shell *sh, size_t argc, char **argv)
+{
+	struct led_state s = led_get();
+	char buf[8];
+
+	if (argc == 2) {
+		if (progress_parse(argv[1], strlen(argv[1]), &s.progress)) {
+			shell_error(sh, "0-100, one decimal");
+			return -EINVAL;
+		}
+		s.on = true;
+		s.effect = FX_PROGRESS;
+		led_set(&s);
+		mqtt_ha_state_changed();
+	}
+	progress_format(buf, sizeof(buf), s.progress);
+	shell_print(sh, "progress %s%%%s", buf, s.effect == FX_PROGRESS ? "" : " (effect off)");
 	return 0;
 }
 
@@ -917,6 +996,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD_ARG(rgb, NULL, "Set color: rgb <r> <g> <b> [fade ms]", cmd_rgb, 4, 1),
 	SHELL_CMD_ARG(bri, NULL, "Set brightness: bri <0-255>", cmd_bri, 2, 0),
 	SHELL_CMD_ARG(fx, NULL, "Effects: fx [name]", cmd_fx, 1, 1),
+	SHELL_CMD_ARG(progress, NULL, "Progress bar in the color: progress [0-100]",
+		      cmd_progress, 1, 1),
 	SHELL_CMD_ARG(max, NULL, "Output cap, stored: max [1-100]", cmd_max, 1, 1),
 	SHELL_CMD_ARG(speed, NULL, "Effect speed, stored: speed [10-400 %]", cmd_speed, 1, 1),
 	SHELL_CMD_ARG(reverse, NULL, "Effects run backwards, stored: reverse [on|off]",

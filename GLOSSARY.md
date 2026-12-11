@@ -8,6 +8,9 @@
 - **SMP**: Simple Management Protocol (MCUmgr), here over UDP port 1337.
 - **Effect speed**: how fast effects run, 10-400 % of normal (`app/fx_speed`).
 - **Effect reverse**: effects run from the other end of the strip (`app/fx_reverse`).
+- **Progress**: a 0-100 % value (one decimal) shown by the Progress effect as a bar along the strip, its edge LED partly lit and pulsing until 100 %.
+- **HTTP API**: `/api/light` on the device's web server, the light's JSON over HTTP for scripts.
+- **API token**: the HTTP API's secret (`app/api_token`, 32 hex characters, sent as `Authorization: Bearer`); shown once when made, the API is off without one.
 - **Climate sensor**: the optional SHT3x temperature and humidity sensor on I2C; its offsets are added to every reading.
 - **Wall clock**: real date and time from SNTP; unknown after a boot until the first sync (no battery-backed clock).
 - **Time zone**: `app/tz`, a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3` (offset and daylight-saving rule).

@@ -5,6 +5,38 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-11
+
+### Added
+
+- Progress effect: a bar in the light's color as long as the progress (0-100 %, one
+  decimal); the LED at the bar's edge glows by the share it covers (30 % of 8 LEDs: two
+  full, the third at 40 %). New values slide there over 0.4 s. Below 100 % the LED at the
+  bar's end pulses, at 100 % the bar is steady, so nearly done and done differ. Pure math in `progress.c`,
+  host-tested.
+- `"progress"` in the light's JSON (MQTT `set`, HTTP API): selects Progress and turns the
+  light on unless the command says otherwise; the state JSON carries it. HA number
+  Progress (slider) on `zled/<id>/progress/set`; shell `led progress [0-100]`.
+- HTTP API: `GET`/`POST /api/light` with `Authorization: Bearer <token>`, the same JSON as
+  MQTT; changes reach HA at once. The token (128 random bits) is made on the Access tab
+  (New token, shown once; Turn off) or with `web token new|off`; without one the API is
+  off. Five wrong tokens pause the API for a minute.
+- `"state":"TOGGLE"` in light commands.
+
+### Changed
+
+- Light commands with a bad value (unknown effect, state other than ON/OFF/TOGGLE,
+  progress outside 0-100) are refused whole instead of applied in part.
+- Configuration page: tabs wrap onto a second row instead of scrolling; a wider column;
+  buttons inside cards are compact.
+
+### Fixed
+
+- HTTP header values longer than 31 characters were dropped (`HTTP_SERVER_MAX_HEADER_LEN`
+  now 128), so admin passwords over about 12 characters could not log in.
+- With a low output cap the bottom of the brightness range was off (duty rounded to 0);
+  now rounded, and a lit LED keeps at least the lowest duty.
+
 ## [0.15.0] - 2026-12-08
 
 ### Added

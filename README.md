@@ -16,7 +16,8 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
 | Names | DNS from DHCP, `.local` via mDNS resolver; device answers as `zled-<mac>.local` |
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
-| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, availability (LWT), diagnostic sensors |
+| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, Progress slider, availability (LWT), diagnostic sensors |
+| HTTP API | `GET`/`POST /api/light` with a bearer token made on the page: the light from scripts (progress bars, pass/fail colors), mirrored to HA |
 | State | Light and relay state survive reboots, power cuts and FOTA; boot policy off / on / last per output |
 | Button | BOOT (GPIO9): short press toggles the light, 10 s hold = factory reset |
 | Timers | Auto-off per relay (stored, HA number), one-shot `relay <n> on <s>` in the shell |
@@ -93,7 +94,7 @@ shown, an empty password field keeps the stored one. Saving checks all values fi
 stores them and restarts the device.
 
 The page is off until an admin password exists: set one in setup mode or in the shell with
-`web pass <password>`. `web setup` opens the setup access point without erasing anything.
+`web pass <password>`. `web token [new|off]` manages the HTTP API token. `web setup` opens the setup access point without erasing anything.
 HTTP is plain text: the password crosses your LAN unencrypted.
 Saving only works from the page itself (a per-boot token and an `Origin` check stop other
 web sites from posting it through your logged-in browser), and five wrong passwords pause
@@ -286,6 +287,7 @@ so they stay smooth without MQTT traffic. Pick None to stop an effect.
 | Police | red half, then blue half, two flashes each | own |
 | Sparkle | the light's color with short white glints | light's |
 | Heartbeat | lub-dub pulse, about 55 a minute | light's |
+| Progress | a bar as long as the progress (0-100 %), the edge LED partly lit; slides to new values | light's |
 
 Effects that move need a strip; on the board's single LED most of them reduce to a blink or
 a pulse. Brightness applies to all of them.
@@ -299,6 +301,25 @@ are stored. Turning the light on, or picking an effect, starts the effect over, 
 Sunrise automation starts from dark.
 
 The shell takes names with a space in quotes: `led fx "Meteor rain"`.
+
+### Progress bar
+
+Progress lights the share of the strip that matches a percentage, in the light's color
+and brightness: 30 % of 8 LEDs is two full LEDs and a third at 40 %, so the bar grows
+smoothly, not in eighths. A new value slides there over 0.4 s. Below 100 % the LED at
+the bar's end pulses slowly (running); at 100 % the whole bar is steady (done), so 99 % and
+100 % look different. Effect reverse fills from
+the other end; on the board's single LED the progress is its level.
+
+Set it with `"progress"` in the light's JSON (MQTT `set` or the HTTP API), the Progress
+slider in HA or `led progress 42.5`. A progress value selects the Progress effect and
+turns the light on; pick another effect to leave it. The value is stored with the light.
+
+```yaml
+action: number.set_value
+target: {entity_id: number.zled_404cca57c89c_progress}
+data: {value: 42}
+```
 
 `transition` (seconds, fractions allowed) fades color and brightness, also on/off. Without
 it (UI clicks, shell commands without `[ms]`) the default fade applies: `app/fade_ms`,
@@ -321,6 +342,8 @@ data: {rgb_color: [255, 80, 0], transition: 3}
 applies after gamma correction, so 40 % means 40 % of the full-white current.
 Home Assistant still sees and sends the full 0-255 brightness; the cap is applied on top.
 `led max` shows it, `led max 40` sets and stores it and applies it at once.
+Because the eye is not linear, a 30 % cap still looks like about half of full brightness;
+HA's 100 % then gives 30 % of the current. A lit LED never rounds down to dark.
 
 ## MQTT topics
 
@@ -330,8 +353,10 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 |---|---|---|
 | `homeassistant/light/zled_<id>/config` | out, retained | HA discovery |
 | `zled/<id>/status` | out, retained, LWT | `online` / `offline` |
-| `zled/<id>/state` | out, retained | `{"state":"ON","color_mode":"rgb","brightness":255,"color":{"r":255,"g":0,"b":0},"effect":"None"}` |
-| `zled/<id>/set` | in | same JSON, any subset of fields, plus `"transition":1.5` |
+| `zled/<id>/state` | out, retained | `{"state":"ON","color_mode":"rgb","brightness":255,"color":{"r":255,"g":0,"b":0},"effect":"None","progress":0}` |
+| `zled/<id>/set` | in | same JSON, any subset of fields, plus `"transition":1.5`; `"state"` also `TOGGLE` |
+| `homeassistant/number/zled_<id>_progress/config` | out, retained | HA discovery (Progress slider, value from `state`) |
+| `zled/<id>/progress/set` | in | `0`-`100`: the Progress effect at that value |
 | `homeassistant/switch/zled_<id>_relay<n>/config` | out, retained | HA discovery, n = 1..4 |
 | `zled/<id>/relay/<n>/state` | out, retained | `ON` / `OFF` |
 | `zled/<id>/relay/<n>/set` | in | `ON` / `OFF` |
@@ -356,6 +381,41 @@ Home Assistant still sees and sends the full 0-255 brightness; the cap is applie
 | `zled/<id>/diag` | out, every minute | `{"rssi":-77,"ssid":"...","channel":10,"ip":"10.0.20.45","uptime":3600,"reset":"power-on","time":"2026-12-08 21:16:10 CET","synced":"2026-12-08T21:16:10+01:00"}` |
 
 The device appears in HA automatically (MQTT integration, discovery on).
+
+## HTTP API
+
+The light over plain HTTP, for scripts on a laptop: a build's progress, red or green for
+a failed or passed job. Every change reaches Home Assistant at once, like one from HA.
+
+Make a token on the configuration page (Access tab, **New token**) or in the shell
+(`web token new`). It is shown once; a new one replaces it, **Turn off** (`web token off`)
+removes it and turns the API off. Without a token the API answers 403.
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET /api/light` | | the state JSON |
+| `POST /api/light` | the JSON of `zled/<id>/set`, any subset, plus `"progress"` | the new state JSON |
+
+Errors: 401 without the right token (five wrong ones pause the API for a minute), 400 with
+`{"error":"..."}` for a bad command (nothing changes), 413 for a body over 512 bytes.
+
+```bash
+Z=http://zled-404cca57c89c.local/api/light; A="Authorization: Bearer $ZLED_TOKEN"
+curl -H "$A" -d '{"progress":0,"color":{"r":0,"g":80,"b":255}}' $Z    # start a blue bar
+curl -H "$A" -d '{"progress":42.5}' $Z                                 # move it
+curl -H "$A" -d '{"effect":"None","color":{"r":0,"g":255,"b":0}}' $Z   # passed: green
+curl -H "$A" -d '{"effect":"Breathe","color":{"r":255,"g":0,"b":0}}' $Z # failed: red
+curl -H "$A" -d '{"state":"OFF"}' $Z
+curl -H "$A" $Z                                                        # state
+```
+
+```bash
+# Run a command, then show pass (green) or fail (red).
+zled() { curl -s -o /dev/null -H "Authorization: Bearer $ZLED_TOKEN" -d "$1" http://zled-404cca57c89c.local/api/light; }
+make && zled '{"effect":"None","color":{"r":0,"g":255,"b":0}}' || zled '{"effect":"None","color":{"r":255,"g":0,"b":0}}'
+```
+
+HTTP is plain text: the token crosses your LAN unencrypted, like the admin password.
 
 ## FOTA from a PC (SMP/UDP)
 

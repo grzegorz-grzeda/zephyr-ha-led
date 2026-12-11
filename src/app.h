@@ -77,6 +77,7 @@ struct led_state {
 	uint8_t brightness;
 	uint8_t r, g, b;
 	uint8_t effect; /* index into the effect list, 0 = None */
+	uint16_t progress; /* Progress effect: tenths of a percent, 0-1000 */
 };
 
 int led_init(void);
@@ -88,6 +89,12 @@ int led_set_fade(const struct led_state *s, uint32_t transition_ms);
 int led_effect_count(void);
 const char *led_effect_name(int idx);
 int led_effect_find(const char *name); /* index, or -ENOENT */
+
+/* The light as JSON (light_json.c), for MQTT and the HTTP API. Apply parses
+ * `buf` in place, sets the light and tells MQTT; on error nothing changes and
+ * `err` (may be NULL) says why. */
+int light_json_apply(char *buf, size_t len, const char **err);
+int light_json_state(char *buf, size_t size);
 /* Set and store the output cap (1-100 %), applied at once. */
 int led_set_max_pct(uint8_t pct);
 /* Set and store the number of LEDs (1..LED_COUNT_MAX), applied at once. */
@@ -159,6 +166,7 @@ bool provision_active(void);
 /* Configuration page (web.c). */
 int web_start(void);
 void web_set_admin(const char *pass); /* from settings app/admin */
+void web_set_token(const char *token); /* from settings app/api_token */
 
 void mqtt_ha_start(void);
 /* Tell the MQTT side the LED changed locally (shell), so it republishes. */

@@ -27,6 +27,7 @@ Built in two days (2026-12-07 and 08) in short verified steps, each released as 
 | 0.13.0 | 14 new effects, effect speed and direction |
 | 0.14.0 | optional SHT3x temperature and humidity sensor |
 | 0.15.0 | SNTP wall clock with POSIX time zones |
+| 0.16.0 | Progress effect, HTTP API with a token, page layout |
 
 ## Conventions
 

@@ -4,7 +4,8 @@
  *
  *   <prefix>/<id>/status   online/offline (retained, LWT)
  *   <prefix>/<id>/state    {"state":"ON","brightness":..,"color":{..}} (retained)
- *   <prefix>/<id>/set      commands from HA, same JSON
+ *   <prefix>/<id>/set      commands from HA, same JSON (light_json.c), "progress" too
+ *   <prefix>/<id>/progress/set  0-100 from HA's Progress slider: the Progress effect
  *   <prefix>/<id>/relay/<n>/state   ON/OFF (retained), n = 1..4
  *   <prefix>/<id>/relay/<n>/set     ON/OFF from HA
  *   <prefix>/<id>/relay/<n>/auto    auto-off seconds, 0 = never (retained)
@@ -26,6 +27,7 @@
  *   <discovery>/number/zled_<id>_relay<n>_auto/config  auto-off (retained)
  *   <discovery>/number/zled_<id>_fx_speed/config      effect speed (retained)
  *   <discovery>/switch/zled_<id>_fx_reverse/config    effect direction (retained)
+ *   <discovery>/number/zled_<id>_progress/config      progress slider (retained)
  *   <discovery>/sensor/zled_<id>_{temperature,humidity}/config  with an SHT3x (retained)
  *   <discovery>/update/zled_<id>/config           firmware version (retained)
  *   <discovery>/button/zled_<id>_restart/config   restart (retained)
@@ -35,7 +37,6 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/data/json.h>
 #include <zephyr/net/conn_mgr_monitor.h>
 #include <zephyr/net/mqtt.h>
 #include <zephyr/net/net_mgmt.h>
@@ -46,6 +47,7 @@
 #include <zephyr/task_wdt/task_wdt.h>
 
 #include "app.h"
+#include "progress.h"
 
 LOG_MODULE_REGISTER(mqtt_ha, LOG_LEVEL_INF);
 
@@ -69,6 +71,7 @@ static char t_relay_auto_set[96]; /* <base>/relay/+/auto/set */
 static char t_version[96], t_restart[96], t_install[96];
 static char t_climate[96];
 static char t_speed[96], t_speed_set[104], t_reverse[96], t_reverse_set[104];
+static char t_progress_set[104];
 static int wdt_ch = -1;
 static char payload[1152];
 
@@ -83,53 +86,6 @@ static atomic_t fota_pct = ATOMIC_INIT(-1);
 static atomic_t version_dirty;
 static atomic_t diag_dirty;
 static bool connected, closed;
-
-/* ---- JSON command from HA ---- */
-struct color {
-	int32_t r, g, b;
-};
-struct command {
-	const char *state;
-	int32_t brightness;
-	struct color color;
-	const char *effect;
-	struct json_obj_token transition; /* seconds, may have a fraction */
-};
-static const struct json_obj_descr color_descr[] = {
-	JSON_OBJ_DESCR_PRIM(struct color, r, JSON_TOK_NUMBER),
-	JSON_OBJ_DESCR_PRIM(struct color, g, JSON_TOK_NUMBER),
-	JSON_OBJ_DESCR_PRIM(struct color, b, JSON_TOK_NUMBER),
-};
-static const struct json_obj_descr command_descr[] = {
-	JSON_OBJ_DESCR_PRIM(struct command, state, JSON_TOK_STRING),
-	JSON_OBJ_DESCR_PRIM(struct command, brightness, JSON_TOK_NUMBER),
-	JSON_OBJ_DESCR_OBJECT(struct command, color, color_descr),
-	JSON_OBJ_DESCR_PRIM(struct command, effect, JSON_TOK_STRING),
-	JSON_OBJ_DESCR_PRIM(struct command, transition, JSON_TOK_FLOAT),
-};
-
-/* "1.25" seconds → 1250 ms, without floating point; capped at 1 hour. */
-static uint32_t seconds_to_ms(const struct json_obj_token *tok)
-{
-	uint32_t sec = 0, frac_ms = 0, scale = 100;
-	bool frac = false;
-
-	for (size_t i = 0; i < tok->length; i++) {
-		char c = tok->start[i];
-
-		if (c == '.' && !frac) {
-			frac = true;
-		} else if (c < '0' || c > '9') {
-			break;
-		} else if (!frac) {
-			sec = MIN(sec * 10 + (c - '0'), 3600U);
-		} else {
-			frac_ms += (c - '0') * scale; /* digits past ms add 0 */
-			scale /= 10;
-		}
-	}
-	return sec * 1000 + frac_ms;
-}
 
 static struct mqtt_utf8 utf8(const char *s)
 {
@@ -150,12 +106,7 @@ static int publish(const char *topic, const char *msg, bool retain)
 
 static int publish_state(void)
 {
-	struct led_state s = led_get();
-
-	snprintf(payload, sizeof(payload),
-		 "{\"state\":\"%s\",\"color_mode\":\"rgb\",\"brightness\":%u,"
-		 "\"color\":{\"r\":%u,\"g\":%u,\"b\":%u},\"effect\":\"%s\"}",
-		 s.on ? "ON" : "OFF", s.brightness, s.r, s.g, s.b, led_effect_name(s.effect));
+	light_json_state(payload, sizeof(payload));
 	return publish(t_state, payload, true);
 }
 
@@ -318,6 +269,26 @@ static int publish_fx_discovery(void)
 	return rc ?: publish(topic, payload, true);
 }
 
+/* Progress: a slider in the device's controls; its value rides in the light's state. */
+static int publish_progress_discovery(void)
+{
+	const char *id = app_device_id();
+	char topic[128];
+
+	snprintf(topic, sizeof(topic), "%s/number/zled_%s_progress/config",
+		 app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Progress\",\"unique_id\":\"zled_%s_progress\","
+		 "\"icon\":\"mdi:progress-helper\",\"mode\":\"slider\","
+		 "\"min\":0,\"max\":100,\"step\":1,\"unit_of_measurement\":\"%%\","
+		 "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
+		 "\"value_template\":\"{{ value_json.progress }}\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, t_progress_set, t_state, t_status, id);
+	return publish(topic, payload, true);
+}
+
 static int publish_climate(void)
 {
 	struct climate c = climate_get();
@@ -430,41 +401,25 @@ static int relay_topic_index(const struct mqtt_utf8 *topic, const char *tail)
 
 static void handle_command(char *buf, size_t len)
 {
-	struct command cmd = {0};
-	int fields = json_obj_parse(buf, len, command_descr, ARRAY_SIZE(command_descr), &cmd);
+	const char *err;
 
-	if (fields < 0) {
-		LOG_WRN("bad command JSON: %d", fields);
+	if (light_json_apply(buf, len, &err)) {
+		LOG_WRN("bad command: %s", err);
+	}
+}
+
+/* Progress number from HA: "42" or "42.5" → the Progress effect at that value. */
+static void handle_progress(const char *buf)
+{
+	char cmd[32];
+	uint16_t tenths;
+
+	if (progress_parse(buf, strlen(buf), &tenths)) {
+		LOG_WRN("bad progress");
 		return;
 	}
-	struct led_state s = led_get();
-
-	if (fields & BIT(0)) {
-		s.on = !strcmp(cmd.state, "ON");
-	}
-	if (fields & BIT(1)) {
-		s.brightness = CLAMP(cmd.brightness, 0, 255);
-	}
-	if (fields & BIT(2)) {
-		s.r = CLAMP(cmd.color.r, 0, 255);
-		s.g = CLAMP(cmd.color.g, 0, 255);
-		s.b = CLAMP(cmd.color.b, 0, 255);
-	}
-	if (fields & BIT(3)) {
-		int fx = led_effect_find(cmd.effect);
-
-		if (fx >= 0) {
-			s.effect = (uint8_t)fx;
-		} else {
-			LOG_WRN("unknown effect %s", cmd.effect);
-		}
-	}
-	if (fields & BIT(4)) {
-		led_set_fade(&s, seconds_to_ms(&cmd.transition));
-	} else {
-		led_set(&s); /* default fade */
-	}
-	atomic_set(&state_dirty, 1);
+	snprintf(cmd, sizeof(cmd), "{\"progress\":%u.%u}", tenths / 10, tenths % 10);
+	handle_command(cmd, strlen(cmd));
 }
 
 static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p)
@@ -485,6 +440,9 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		     !memcmp(p->message.topic.topic.utf8, t_speed_set, strlen(t_speed_set));
 	bool reverse = p->message.topic.topic.size == strlen(t_reverse_set) &&
 		       !memcmp(p->message.topic.topic.utf8, t_reverse_set, strlen(t_reverse_set));
+	bool progress = p->message.topic.topic.size == strlen(t_progress_set) &&
+			!memcmp(p->message.topic.topic.utf8, t_progress_set,
+				strlen(t_progress_set));
 
 	/* Always drain the payload; keep it only if it fits. */
 	for (uint32_t left = len; left > 0;) {
@@ -523,6 +481,8 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		if (end != buf && (*end == '\0' || *end == '.')) {
 			led_set_speed((uint16_t)CLAMP(pct, LED_SPEED_MIN, LED_SPEED_MAX));
 		}
+	} else if (progress) {
+		handle_progress(buf);
 	} else if (reverse) {
 		if (!strcmp(buf, "ON") || !strcmp(buf, "OFF")) {
 			led_set_reverse(buf[1] == 'N');
@@ -625,6 +585,7 @@ static int on_connected(void)
 		{.topic = utf8(t_install), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_speed_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_reverse_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_progress_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 	};
 	struct mqtt_subscription_list list = {
 		.list = subs, .list_count = ARRAY_SIZE(subs), .message_id = 1};
@@ -637,6 +598,7 @@ static int on_connected(void)
 	}
 	rc = rc ?: publish_update_discovery();
 	rc = rc ?: publish_fx_discovery();
+	rc = rc ?: publish_progress_discovery();
 	rc = rc ?: publish_climate_discovery();
 	for (int i = 0; rc == 0 && i < ARRAY_SIZE(sensors); i++) {
 		rc = publish_sensor_discovery(i);
@@ -738,6 +700,7 @@ static void mqtt_thread(void)
 	snprintf(t_speed_set, sizeof(t_speed_set), "%s/set", t_speed);
 	snprintf(t_reverse, sizeof(t_reverse), "%s/fx/reverse", t_base);
 	snprintf(t_reverse_set, sizeof(t_reverse_set), "%s/set", t_reverse);
+	snprintf(t_progress_set, sizeof(t_progress_set), "%s/progress/set", t_base);
 	wdt_ch = health_wdt_add(WDT_MS, "mqtt");
 	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
 		 app_cfg.discovery_prefix, id);

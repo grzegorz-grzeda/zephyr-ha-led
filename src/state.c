@@ -18,7 +18,9 @@ LOG_MODULE_REGISTER(state, LOG_LEVEL_INF);
 
 struct saved_light {
 	uint8_t on, brightness, r, g, b, effect;
+	uint16_t progress; /* v0.16.0; older saves end before it (read as 0) */
 };
+#define SAVED_LIGHT_V1 6
 
 static struct saved_light light;
 static bool have_light;
@@ -29,8 +31,9 @@ static K_WORK_DELAYABLE_DEFINE(save_work, save_handler);
 
 static int state_set(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg)
 {
-	if (!strcmp(key, "light") && len == sizeof(light)) {
-		have_light = read_cb(cb_arg, &light, sizeof(light)) == sizeof(light);
+	if (!strcmp(key, "light") && (len == sizeof(light) || len == SAVED_LIGHT_V1)) {
+		memset(&light, 0, sizeof(light));
+		have_light = read_cb(cb_arg, &light, len) == (ssize_t)len;
 		return 0;
 	} else if (!strcmp(key, "relays") && len == sizeof(relays)) {
 		return read_cb(cb_arg, &relays, sizeof(relays)) == sizeof(relays) ? 0 : -EIO;
@@ -48,6 +51,7 @@ bool state_saved_light(struct led_state *s)
 	*s = (struct led_state){
 		.on = light.on, .brightness = light.brightness,
 		.r = light.r, .g = light.g, .b = light.b, .effect = light.effect,
+		.progress = light.progress,
 	};
 	return true;
 }
@@ -63,6 +67,7 @@ static void save_handler(struct k_work *work)
 	struct saved_light l = {
 		.on = s.on, .brightness = s.brightness,
 		.r = s.r, .g = s.g, .b = s.b, .effect = s.effect,
+		.progress = s.progress,
 	};
 	uint8_t r = 0;
 

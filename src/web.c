@@ -5,6 +5,10 @@
  * on the home network it needs the admin password (HTTP Basic, user "admin")
  * and stays off until one is set. Passwords are write-only: an empty field
  * keeps the stored value. Saving validates everything first, stores, reboots.
+ *
+ * /api/light is the light over HTTP for scripts: GET its state, POST a command,
+ * both the JSON of light_json.c. It needs the API token (Authorization: Bearer),
+ * made on the Access tab and shown once; without one the API is off.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +23,7 @@
 #include <zephyr/net/wifi_credentials.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/random/random.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/sys/base64.h>
 #include <zephyr/sys/reboot.h>
 
@@ -39,12 +44,18 @@ LOG_MODULE_REGISTER(web, LOG_LEVEL_INF);
 static char csrf[33];
 
 static char admin_pass[64];
+static char api_token[33]; /* 32 hex characters, "" = API off */
 
 /* ---- stored admin password: app/admin (config.c hands it over) ---- */
 
 void web_set_admin(const char *pass)
 {
 	strncpy(admin_pass, pass, sizeof(admin_pass) - 1);
+}
+
+void web_set_token(const char *token)
+{
+	strncpy(api_token, token, sizeof(api_token) - 1);
 }
 
 /* ---- output buffer ---- */
@@ -164,14 +175,14 @@ static const char style[] =
 	"font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
 	"header{background:linear-gradient(135deg,#e0731d,#c2410c);color:#fff;padding:1.2em 1em}"
 	"header h1{margin:0;font-size:1.35em}header p{margin:.2em 0 0;opacity:.85;font-size:.9em}"
-	".w{max-width:40em;margin:auto;padding:0 1em}"
-	"nav{display:flex;gap:.4em;overflow-x:auto;padding:.9em 0 .3em;scrollbar-width:none}"
-	"nav label{flex:none;padding:.45em .95em;border-radius:999px;background:var(--card);"
-	"border:1px solid var(--line);color:var(--mut);cursor:pointer;font-size:.92em}"
+	".w{max-width:46em;margin:auto;padding:0 1em}"
+	"nav{display:flex;flex-wrap:wrap;gap:.4em;padding:.9em 0 .3em}"
+	"nav label{padding:.35em .75em;border-radius:999px;background:var(--card);"
+	"border:1px solid var(--line);color:var(--mut);cursor:pointer;font-size:.88em}"
 	"input[type=radio]{display:none}section{display:none}"
 	".c{background:var(--card);border:1px solid var(--line);border-radius:14px;"
 	"padding:1.1em 1.2em;margin:.7em 0;box-shadow:0 1px 3px #0000000d}"
-	".c h2{margin:0 0 .6em;font-size:1.05em}"
+	".c h2{margin:0 0 .6em;font-size:1.05em}.c p{margin:.4em 0;font-size:.95em}"
 	"form>label,.c label{display:block;margin:.8em 0;font-weight:500;font-size:.95em}"
 	"input:not([type=radio]),select{display:block;width:100%;margin-top:.3em;padding:.6em .7em;"
 	"border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg);"
@@ -190,6 +201,9 @@ static const char style[] =
 	"padding:1.2em 0 1em}"
 	"button{width:100%;padding:.85em;border:0;border-radius:11px;background:var(--acc);"
 	"color:#fff;font:600 1em system-ui,sans-serif;cursor:pointer}"
+	".bt{display:flex;flex-wrap:wrap;gap:.6em;margin:.9em 0 .4em}"
+	".bt button{width:auto;padding:.55em 1.2em;border-radius:9px;font-size:.92em}"
+	".bt .b2{background:transparent;color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}"
 	"</style>";
 
 static void out_head(const char *title)
@@ -361,13 +375,27 @@ static void render_form(const char *msg)
 	out_pass("Admin password", "admin", admin_pass[0], sizeof(admin_pass) - 1, !admin_pass[0],
 		 "User \"" ADMIN_USER "\", at least 8 characters. Sent unencrypted (HTTP) "
 		 "on your network.");
+	out("</div><div class=c><h2>HTTP API</h2><p>%s</p><div class=bt>"
+	    "<button form=tk name=act value=token_new>New token</button>",
+	    api_token[0] ? "On. The token was shown once, when made; a new one replaces it."
+			 : "Off: make a token to turn it on.");
+	if (api_token[0]) {
+		out("<button form=tk class=b2 name=act value=token_off>Turn off</button>");
+	}
+	out("</div>");
+	out_hint("Light over HTTP: <code>GET</code>/<code>POST /api/light</code> with "
+		 "<code>Authorization: Bearer &lt;token&gt;</code>. The token is sent "
+		 "unencrypted (HTTP) on your network.");
 	out("</div></section>");
 
-	/* A required field on a hidden tab: show its tab instead of a silent failure. */
+	/* Token buttons post their own form, so Enter in a field still saves. A
+	 * required field on a hidden tab: show its tab instead of a silent failure. */
 	out("<div class=s><button>Save and restart</button></div></div></form>"
+	    "<form id=tk method=post action=/save><input type=hidden name=csrf value=%s></form>"
 	    "<script>document.querySelectorAll('section input').forEach(function(i){"
 	    "i.addEventListener('invalid',function(){document.getElementById('t'+"
-	    "i.closest('section').dataset.t).checked=true})})</script></body></html>");
+	    "i.closest('section').dataset.t).checked=true})})</script></body></html>",
+	    csrf);
 }
 
 static void render_saved(void)
@@ -379,6 +407,47 @@ static void render_saved(void)
 	    "<b>http://zled-%s.local/</b> (or its address from your router), user "
 	    "\"" ADMIN_USER "\".</p></div></div></body></html>",
 	    app_device_id());
+}
+
+static void render_token(void)
+{
+	page_len = 0;
+	out_head("zled · API token");
+	out("<header><div class=w><h1>API token</h1><p>Shown only now</p></div></header>"
+	    "<div class=w><div class=c>");
+	if (!api_token[0]) {
+		out("<p>The HTTP API is off.</p>");
+	} else {
+		out("<p>Copy it now; a new one replaces it.</p><p><code>%s</code></p>"
+		    "<p><code>curl -H 'Authorization: Bearer %s' -d '{\"progress\":42}' "
+		    "http://zled-%s.local/api/light</code></p>",
+		    api_token, api_token, app_device_id());
+	}
+	out("<p><a href=/>Back</a></p></div></div></body></html>");
+}
+
+/* New API token (128 random bits), or none: stored, in use at once. */
+static int token_action(bool make)
+{
+	char tok[sizeof(api_token)] = "";
+
+	if (make) {
+		uint8_t rnd[16];
+
+		if (sys_csrand_get(rnd, sizeof(rnd))) {
+			return -EIO;
+		}
+		for (size_t i = 0; i < sizeof(rnd); i++) {
+			snprintf(&tok[2 * i], 3, "%02x", rnd[i]);
+		}
+	}
+	int rc = make ? app_config_save("api_token", tok) : settings_delete("app/api_token");
+
+	if (!rc) {
+		memcpy(api_token, tok, sizeof(api_token));
+		LOG_INF("API token %s", make ? "made" : "removed: API off");
+	}
+	return rc;
 }
 
 /* ---- form parsing ---- */
@@ -825,6 +894,20 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 		send_page(rsp, HTTP_403_FORBIDDEN);
 		return 0;
 	}
+	/* Token buttons act on their own: nothing else is saved, no restart. */
+	const char *act = field("act");
+
+	if (act && (!strcmp(act, "token_new") || !strcmp(act, "token_off"))) {
+		memset(body, 0, sizeof(body));
+		if (token_action(act[6] == 'n')) {
+			render_form("Storing the token failed");
+			send_page(rsp, HTTP_500_INTERNAL_SERVER_ERROR);
+		} else {
+			render_token();
+			send_page(rsp, HTTP_200_OK);
+		}
+		return 0;
+	}
 	err = validate();
 	if (!err && save_all()) {
 		err = "storing failed, nothing restarted";
@@ -839,6 +922,121 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 	render_saved();
 	send_page(rsp, HTTP_200_OK);
 	k_work_reschedule(&reboot_work, K_SECONDS(2));
+	return 0;
+}
+
+/* ---- HTTP API ---- */
+
+#define API_BODY_MAX 512
+
+static int api_fail_count;
+static int64_t api_fail_until;
+
+static const struct http_header api_hdr[] = {
+	{.name = "Cache-Control", .value = "no-store"},
+};
+static const struct http_header api_ask_hdr[] = {
+	{.name = "WWW-Authenticate", .value = "Bearer realm=\"zled\""},
+};
+
+/* 0 when the request carries the API token, else the HTTP status to answer. */
+static enum http_status api_check(struct http_client_ctx *client,
+				  const struct http_request_ctx *req)
+{
+	const char *v = header(req, "Authorization");
+
+	if (provision_active() && from_setup_ap(client)) {
+		return HTTP_403_FORBIDDEN;
+	}
+	if (!api_token[0]) {
+		return HTTP_403_FORBIDDEN;
+	}
+	if (k_uptime_get() < api_fail_until) {
+		return HTTP_429_TOO_MANY_REQUESTS;
+	}
+	if (v && !strncasecmp(v, "Bearer ", 7) && equal(v + 7, api_token)) {
+		api_fail_count = 0;
+		return 0;
+	}
+	if (v && ++api_fail_count >= FAIL_MAX) {
+		api_fail_count = 0;
+		api_fail_until = k_uptime_get() + FAIL_PAUSE_MS;
+		LOG_WRN("%d wrong API tokens: API paused for %d s", FAIL_MAX,
+			FAIL_PAUSE_MS / 1000);
+	}
+	return HTTP_401_UNAUTHORIZED;
+}
+
+static void api_reply(struct http_response_ctx *rsp, enum http_status status, const char *err)
+{
+	if (err) {
+		snprintf(page, sizeof(page), "{\"error\":\"%s\"}\n", err);
+	} else {
+		int n = light_json_state(page, sizeof(page) - 1);
+
+		page[n] = '\n';
+		page[n + 1] = '\0';
+	}
+	rsp->status = status;
+	rsp->headers = status == HTTP_401_UNAUTHORIZED ? api_ask_hdr : api_hdr;
+	rsp->header_count = 1;
+	rsp->body = page;
+	rsp->body_len = strlen(page);
+	rsp->final_chunk = true;
+}
+
+static int api_light_cb(struct http_client_ctx *client, enum http_transaction_status status,
+			const struct http_request_ctx *req, struct http_response_ctx *rsp,
+			void *ud)
+{
+	static char body[API_BODY_MAX + 1];
+	static size_t len;
+	static enum http_status denied;
+	static bool started;
+
+	if (status == HTTP_SERVER_TRANSACTION_ABORTED ||
+	    status == HTTP_SERVER_TRANSACTION_COMPLETE) {
+		len = 0;
+		started = false;
+		return 0;
+	}
+	if (!started) {
+		denied = api_check(client, req); /* headers come with the first piece */
+		started = true;
+	}
+	if (len + req->data_len > API_BODY_MAX) {
+		len = API_BODY_MAX + 1;
+	} else if (req->data_len) {
+		memcpy(body + len, req->data, req->data_len);
+		len += req->data_len;
+	}
+	if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+		return 0;
+	}
+	started = false;
+	size_t n = len;
+
+	len = 0;
+	if (denied == HTTP_401_UNAUTHORIZED) {
+		api_reply(rsp, denied, "API token required: Authorization: Bearer <token>");
+	} else if (denied == HTTP_429_TOO_MANY_REQUESTS) {
+		api_reply(rsp, denied, "too many wrong tokens, try again in a minute");
+	} else if (denied) {
+		api_reply(rsp, denied, "API off: make a token on the Access tab");
+	} else if (client->method == HTTP_GET) {
+		api_reply(rsp, HTTP_200_OK, NULL);
+	} else if (n > API_BODY_MAX) {
+		api_reply(rsp, HTTP_413_PAYLOAD_TOO_LARGE, "body too large");
+	} else {
+		const char *err;
+
+		body[n] = '\0';
+		if (light_json_apply(body, n, &err)) {
+			api_reply(rsp, HTTP_400_BAD_REQUEST, err);
+		} else {
+			api_reply(rsp, HTTP_200_OK, NULL);
+		}
+	}
 	return 0;
 }
 
@@ -875,6 +1073,12 @@ static struct http_resource_detail_dynamic save_detail = {
 		   .content_type = "text/html; charset=utf-8"},
 	.cb = save_cb,
 };
+static struct http_resource_detail_dynamic api_light_detail = {
+	.common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+		   .bitmask_of_supported_http_methods = BIT(HTTP_GET) | BIT(HTTP_POST),
+		   .content_type = "application/json"},
+	.cb = api_light_cb,
+};
 static struct http_resource_detail_dynamic other_detail = {
 	.common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC,
 		   .bitmask_of_supported_http_methods = BIT(HTTP_GET) | BIT(HTTP_POST) |
@@ -887,6 +1091,7 @@ static uint16_t http_port = 80;
 HTTP_SERVICE_DEFINE(zled_http, NULL, &http_port, 2, 2, NULL, &other_detail.common, NULL);
 HTTP_RESOURCE_DEFINE(form_res, zled_http, "/", &form_detail);
 HTTP_RESOURCE_DEFINE(save_res, zled_http, "/save", &save_detail);
+HTTP_RESOURCE_DEFINE(api_light_res, zled_http, "/api/light", &api_light_detail);
 
 int web_start(void)
 {
@@ -945,9 +1150,34 @@ static int cmd_web_setup(const struct shell *sh, size_t argc, char **argv)
 	return rc;
 }
 
+static int cmd_web_token(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc == 2) {
+		bool make = !strcmp(argv[1], "new");
+
+		if (!make && strcmp(argv[1], "off")) {
+			shell_error(sh, "use new or off");
+			return -EINVAL;
+		}
+		int rc = token_action(make);
+
+		if (rc) {
+			shell_error(sh, "failed: %d", rc);
+			return rc;
+		}
+		if (make) {
+			shell_print(sh, "API token (shown once): %s", api_token);
+			return 0;
+		}
+	}
+	shell_print(sh, "HTTP API %s", api_token[0] ? "on" : "off");
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(web_cmds,
 	SHELL_CMD(setup, NULL, "Open the setup access point now (settings kept)", cmd_web_setup),
 	SHELL_CMD_ARG(pass, NULL, "Set the admin password: web pass <password>", cmd_web_pass,
 		      2, 0),
+	SHELL_CMD_ARG(token, NULL, "HTTP API token: token [new|off]", cmd_web_token, 1, 1),
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(web, &web_cmds, "Configuration web page", cmd_web);
