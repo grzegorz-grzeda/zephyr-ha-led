@@ -11,8 +11,14 @@ target_sources(app PRIVATE
 	src/test_progress.c
 	src/test_tenths.c
 	src/test_policy.c
+	src/test_form.c
+	src/test_fota.c
+	src/test_led.c
 	${APP}/tz.c
 	${APP}/progress.c
 	${APP}/tenths.c
 	${APP}/policy.c
+	${APP}/form.c
+	${APP}/fota_image.c
+	${APP}/led_fx.c
 )

@@ -24,7 +24,7 @@ west flash -d apps/zephyr-ha-led/build          # USB: MCUboot + app, settings k
 python3 apps/zephyr-ha-led/scripts/console.py --wait 3 "diag" "web"   # shell over USB serial
 ```
 
-- Tests: `west twister -T tests -p native_sim/native/64` (from the workspace: `-T apps/zephyr-ha-led/tests`) runs `tests/unit` (ztest), also in CI; a release needs it green. Pure logic lives in files with no kernel calls (`tz.c`, `progress.c`, `tenths.c`, `policy.c`) so the tests build them; add a test there with every change. `tests/unit/src/tz_vectors.h` is generated from glibc by `tests/unit/tools/tz_vectors.c` (CI checks it). The rest still needs hardware checks: see `docs/agents/development.md`. Open: form parsing, FOTA header, LED math (ISSUE-0002).
+- Tests: `west twister -T tests -p native_sim/native/64` (from the workspace: `-T apps/zephyr-ha-led/tests`) runs `tests/unit` (ztest), also in CI; a release needs it green. They run under ASan and UBSan and stop at the first error. Pure logic lives in files with no kernel calls (`tz.c`, `progress.c`, `tenths.c`, `policy.c`, `form.c`, `fota_image.c`, `led_fx.c`) so the tests build them; put new logic there and add a test with every change. `tests/unit/src/tz_vectors.h` is generated from glibc by `tests/unit/tools/tz_vectors.c` (CI checks it). Wi-Fi, MQTT, HTTP serving and the LED driver still need hardware checks: see `docs/agents/development.md`.
 - Lint: none configured; follow Zephyr style (tabs, 100 columns) as in `src/`.
 - FOTA without USB: `smpmgr --ip <ip> --timeout 5 --mtu 512 image upload ...` (flaky on weak Wi-Fi), or HA **Install** (HTTP from HA `/local/zled/`).
 - Release: bump `VERSION`, add the `CHANGELOG.md` section, commit, `git tag vX.Y.Z && git push origin main vX.Y.Z`. CI builds, makes the SBOM and publishes the GitHub release.
@@ -34,7 +34,7 @@ python3 apps/zephyr-ha-led/scripts/console.py --wait 3 "diag" "web"   # shell ov
 Zephyr app for the MuseLab nanoESP32-C6 (ESP32-C6, 8 MB flash), MCUboot (swap using offset) via sysbuild. One module per concern in `src/`, all sharing `app.h`:
 
 - `config.c` settings `app/*` → `struct app_config app_cfg` (strings in NVS, no NUL); `state.c` saved light/relay state (`state/*`, debounced).
-- `led.c` WS2812 over I2S (data on one pin, `app/led_pin`: GPIO8 board LED by default, GPIO22 strip; moved at runtime through pinctrl, ADR-0006), effects, HSV fades, gamma, `app/led_count` of up to 300 (`LED_COUNT_MAX` = devicetree `chain-length`). Progress bar math in `progress.c` (unit-tested).
+- `led.c` WS2812 over I2S (data on one pin, `app/led_pin`: GPIO8 board LED by default, GPIO22 strip; moved at runtime through pinctrl, ADR-0006), effects (engine in `led_fx.c`: state in `struct fx`, no globals), HSV fades, gamma, `app/led_count` of up to 300 (`LED_COUNT_MAX` = devicetree `chain-length`). Progress bar math in `progress.c` (unit-tested).
 - `light_json.c` the light's JSON, shared by MQTT `set` and the HTTP API; a bad value refuses the whole command.
 - `climate.c` optional SHT3x on I2C0 (GPIO6 SDA, GPIO7 SCL, 0x44 or 0x45, looked for at boot): read every `app/th_interval` s, offsets `app/t_offset`/`h_offset` in tenths; HA sensors only when present.
 - `clock.c` SNTP thread (DHCP option 42 server, then `app/ntp`, IPv4 only, every resolved address), hourly; `app/tz` POSIX TZ parsed by `tz.c` (unit-tested against glibc vectors). Log timestamps are realtime UTC.

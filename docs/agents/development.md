@@ -12,7 +12,7 @@ source: v0.1.0-v0.12.1 development sessions
 
 # Build, flash, test and release on real boards
 
-How to work on this firmware without breaking the owner's two boards: the commands, how each feature was verified on hardware, and the traps already hit. Unit tests (`tests/unit`, `west twister -T tests -p native_sim/native/64`) cover the pure logic; everything that touches Wi-Fi, MQTT, HTTP or the LEDs still needs the hardware checks below.
+How to work on this firmware without breaking the owner's two boards: the commands, how each feature was verified on hardware, and the traps already hit. Unit tests (`tests/unit`, `west twister -T tests -p native_sim/native/64`, ASan and UBSan on) cover the pure logic: TZ, progress, parsing, boot policies, form and CSRF/Origin checks, the FOTA header, LED effects and output. Wi-Fi, MQTT, HTTP serving and the LED driver still need the hardware checks below.
 
 ## Environment
 

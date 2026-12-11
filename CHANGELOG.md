@@ -10,12 +10,16 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 - Unit tests on `native_sim` (`tests/unit`, ztest, run by twister in CI; a release now
   needs them green): POSIX TZ against glibc around every daylight-saving change of 15
   zones (1970, 2020-2031, 2099-2100), the progress bar, tenths parsing for the climate
-  offsets, boot policies.
+  offsets, boot policies, the page's form parsing with its CSRF and Origin checks, the
+  FOTA URL and image header (no downgrades), LED output math, color fades and every
+  effect on 1 to 300 LEDs. They run under ASan and UBSan.
 
 ### Changed
 
-- `climate_format`/`climate_parse_tenths` moved to `tenths.c`, boot policies to
-  `policy.c` (no kernel calls, so the tests build them). No behavior change.
+- Pure logic moved out so the tests build it, with no behavior change:
+  `climate_format`/`climate_parse_tenths` to `tenths.c`, boot policies to `policy.c`,
+  form parsing and POST checks to `form.c`, FOTA URL and header check to
+  `fota_image.c`, the effect engine to `led_fx.c` (its state in one `struct fx`).
 
 ## [0.19.1] - 2026-12-11
 

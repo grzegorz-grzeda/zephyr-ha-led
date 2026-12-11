@@ -7,6 +7,7 @@ target_sources(app PRIVATE
 	src/main.c
 	src/config.c
 	src/led.c
+	src/led_fx.c
 	src/relay.c
 	src/wifi.c
 	src/mqtt_ha.c
@@ -15,8 +16,10 @@ target_sources(app PRIVATE
 	src/button.c
 	src/health.c
 	src/fota.c
+	src/fota_image.c
 	src/provision.c
 	src/web.c
+	src/form.c
 	src/climate.c
 	src/clock.c
 	src/tz.c

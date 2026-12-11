@@ -39,6 +39,9 @@ MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image s
 | `progress.c` | Progress bar math and parsing, no Zephyr dependencies (host-testable) |
 | `tenths.c` | Tenths as text (`-1.5`), climate readings and offsets; unit-tested |
 | `policy.c` | Boot policies (off/on/last) of the light and relays; unit-tested |
+| `led_fx.c` | Effect engine of `led.c`: pixels from `struct fx`, output math (gamma, cap), color fades; unit-tested |
+| `form.c` | Form body parsing, number check, CSRF and Origin checks of the page; unit-tested |
+| `fota_image.c` | Image URL split and MCUboot header check (no downgrades) before FOTA writes; unit-tested |
 | `light_json.c` | The light's JSON: commands (MQTT `set`, HTTP API) and state |
 | `relay.c` | Relay outputs, boot policies, auto-off timers |
 | `button.c` | BOOT button: toggle, 10 s factory reset (erase storage) |

@@ -2,7 +2,7 @@
 id: ISSUE-0002
 type: issue
 title: Unit tests on native_sim, run by twister in CI
-status: ready
+status: done
 spec: SPEC-0001
 group: quality
 related: [agent/development]
@@ -16,9 +16,9 @@ Automated tests for the pure logic, so changes stop depending on hardware checks
 
 ## Acceptance criteria
 
-- [ ] ztest suites for (done: `tz.c` against glibc vectors, `progress.c`, `climate_parse_tenths` in `tenths.c`, boot policies in `policy.c`; open: `web.c`, `fota.c`, `led.c`): configuration form parsing and validation (`web.c`), URL parsing and image header check (`fota.c`), boot policies (`config.c`), LED output math and effect bounds with `led_count` 1 and 300 (`led.c`), POSIX TZ parsing and daylight-saving transitions (`tz.c`, today only an ad-hoc host test against glibc), decimal parsing (`climate_parse_tenths`).
+- [x] ztest suites for: configuration form parsing (`form.c`: decoding, field limit, numbers, CSRF, Origin/Referer), URL parsing and image header check (`fota_image.c`), boot policies (`policy.c`), LED output math, color fades and every effect with `led_count` 1, 2, 3, 8, 60 and 300 (`led_fx.c`, under ASan/UBSan), POSIX TZ against glibc at every daylight-saving change of 15 zones (`tz.c`), decimal parsing (`tenths.c`), the progress bar (`progress.c`). `validate()` itself stays in `web.c` (it reads the running config); each check it makes is tested on its own.
 - [x] `west twister -T tests -p native_sim/native/64` passes locally and in CI on every push (job `test`; a release needs it).
-- [ ] Regressions from this project's history are covered: a trailing newline in a form body, CSRF token checks, an older image header.
+- [x] Regressions from this project's history are covered: a trailing newline in a form body, CSRF token checks, an older image header.
 
 ## Test plan
 

@@ -19,11 +19,11 @@
 #include <zephyr/net/http/client.h>
 #include <zephyr/net/socket.h>
 #include <zephyr/shell/shell.h>
-#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/task_wdt/task_wdt.h>
 
 #include "app.h"
+#include "fota_image.h"
 
 LOG_MODULE_REGISTER(fota, LOG_LEVEL_INF);
 
@@ -32,72 +32,34 @@ LOG_MODULE_REGISTER(fota, LOG_LEVEL_INF);
 
 static K_SEM_DEFINE(go, 0, 1);
 static atomic_t busy;
-static char url[sizeof(app_cfg.fw_url) + 1]; /* +1: parse_url inserts a NUL */
+static char url[sizeof(app_cfg.fw_url) + 1]; /* +1: fota_parse_url inserts a NUL */
 static struct flash_img_context img;
 static uint8_t recv_buf[1024];
 static int wdt_ch = -1;
-
-#define IMG_MAGIC   0x96f3b83dU
-#define IMG_HDR_LEN 24 /* magic .. version major/minor/revision */
 
 struct dl {
 	size_t total, done;
 	int last_pct;
 	int err;
-	uint8_t hdr[IMG_HDR_LEN];
+	uint8_t hdr[FOTA_IMG_HDR_LEN];
 	size_t hdr_len;
 };
 
-/*
- * MCUboot image header: magic (u32), load address (u32), header size (u16),
- * TLV size (u16), image size (u32), flags (u32), version: major (u8),
- * minor (u8), revision (u16), little endian. MCUboot refuses older images
- * anyway (downgrade prevention); checking here fails fast, without a reboot.
- */
 static int check_header(const uint8_t *h)
 {
-	uint32_t magic = sys_get_le32(h);
-	uint32_t new_ver = ((uint32_t)h[20] << 24) | ((uint32_t)h[21] << 16) | sys_get_le16(&h[22]);
-	uint32_t cur_ver = ((uint32_t)APP_VERSION_MAJOR << 24) | (APP_VERSION_MINOR << 16) |
-			   APP_PATCHLEVEL;
+	uint32_t ver;
+	int rc = fota_check_header(
+		h, FOTA_VERSION(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL), &ver);
 
-	if (magic != IMG_MAGIC) {
+	if (rc == -EINVAL) {
 		LOG_ERR("not an MCUboot image");
-		return -EINVAL;
+	} else {
+		LOG_INF("image version %u.%u.%u", ver >> 24, (ver >> 16) & 0xff, ver & 0xffff);
 	}
-	LOG_INF("image version %u.%u.%u", h[20], h[21], sys_get_le16(&h[22]));
-	if (new_ver < cur_ver) {
+	if (rc == -EPERM) {
 		LOG_ERR("older than the running %s: no downgrades", APP_VERSION_STRING);
-		return -EPERM;
 	}
-	return 0;
-}
-
-/* http://host[:port]/path → parts; 0 or -EINVAL */
-static int parse_url(char *u, char **host, char **port, char **path)
-{
-	static char slash[] = "/";
-
-	if (strncmp(u, "http://", 7)) {
-		return -EINVAL; /* https: not supported, see README */
-	}
-	*host = u + 7;
-	*path = strchr(*host, '/');
-	if (*path) {
-		/* Split host from path, keeping a leading '/' for the request. */
-		memmove(*path + 1, *path, strlen(*path) + 1);
-		**path = '\0';
-		(*path)++;
-	} else {
-		*path = slash;
-	}
-	*port = strchr(*host, ':');
-	if (*port) {
-		*(*port)++ = '\0';
-	} else {
-		*port = "80";
-	}
-	return **host ? 0 : -EINVAL;
+	return rc;
 }
 
 static int on_response(struct http_response *rsp, enum http_final_call final, void *user)
@@ -114,12 +76,12 @@ static int on_response(struct http_response *rsp, enum http_final_call final, vo
 		d->total = rsp->content_length;
 		LOG_INF("downloading %zu bytes", d->total);
 	}
-	if (rsp->body_frag_start && rsp->body_frag_len && d->hdr_len < IMG_HDR_LEN) {
-		size_t n = MIN(IMG_HDR_LEN - d->hdr_len, rsp->body_frag_len);
+	if (rsp->body_frag_start && rsp->body_frag_len && d->hdr_len < FOTA_IMG_HDR_LEN) {
+		size_t n = MIN(FOTA_IMG_HDR_LEN - d->hdr_len, rsp->body_frag_len);
 
 		memcpy(&d->hdr[d->hdr_len], rsp->body_frag_start, n);
 		d->hdr_len += n;
-		if (d->hdr_len == IMG_HDR_LEN) {
+		if (d->hdr_len == FOTA_IMG_HDR_LEN) {
 			d->err = check_header(d->hdr);
 			if (d->err) {
 				return d->err;
@@ -154,7 +116,7 @@ static int download(void)
 	struct dl d = {0};
 	int sock, rc;
 
-	rc = parse_url(url, &host, &port, &path);
+	rc = fota_parse_url(url, &host, &port, &path);
 	if (rc) {
 		LOG_ERR("bad URL (http://host[:port]/path)");
 		return rc;

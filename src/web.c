@@ -28,6 +28,7 @@
 #include <zephyr/sys/reboot.h>
 
 #include "app.h"
+#include "form.h"
 
 LOG_MODULE_REGISTER(web, LOG_LEVEL_INF);
 
@@ -504,76 +505,13 @@ static int token_action(bool make)
 	return rc;
 }
 
-/* ---- form parsing ---- */
+/* ---- form parsing (form.c) ---- */
 
-static int hexval(char c)
-{
-	return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f'
-				? (c | 0x20) - 'a' + 10 : -1;
-}
-
-/* Decode application/x-www-form-urlencoded in place. */
-static void url_decode(char *s)
-{
-	char *d = s;
-
-	for (; *s; s++) {
-		if (*s == '+') {
-			*d++ = ' ';
-		} else if (*s == '%' && hexval(s[1]) >= 0 && hexval(s[2]) >= 0) {
-			*d++ = (char)(hexval(s[1]) << 4 | hexval(s[2]));
-			s += 2;
-		} else {
-			*d++ = *s;
-		}
-	}
-	*d = '\0';
-}
-
-#define MAX_FIELDS 40
-static struct field {
-	const char *key;
-	char *val;
-} fields[MAX_FIELDS];
-static int field_count;
-
-static void parse_form(char *body)
-{
-	field_count = 0;
-	for (char *tok = strtok(body, "&"); tok && field_count < MAX_FIELDS;
-	     tok = strtok(NULL, "&")) {
-		char *eq = strchr(tok, '=');
-
-		if (!eq) {
-			continue;
-		}
-		*eq = '\0';
-		url_decode(tok);
-		url_decode(eq + 1);
-		fields[field_count++] = (struct field){tok, eq + 1};
-	}
-}
+static struct form form;
 
 static const char *field(const char *key)
 {
-	for (int i = 0; i < field_count; i++) {
-		if (!strcmp(fields[i].key, key)) {
-			return fields[i].val;
-		}
-	}
-	return NULL;
-}
-
-static bool num_ok(const char *s, uint32_t min, uint32_t max)
-{
-	char *end;
-	unsigned long v;
-
-	if (!s || !*s) {
-		return false;
-	}
-	v = strtoul(s, &end, 10);
-	return !*end && v >= min && v <= max;
+	return form_get(&form, key);
 }
 
 static const char *str_check(const char *key, size_t max, bool required)
@@ -607,21 +545,21 @@ static const char *validate(void)
 	CHECK(str_check("wpass", WIFI_PSK_MAX_LEN, false), "Wi-Fi password");
 	CHECK(*wpass && strlen(wpass) < 8 ? "at least 8 characters" : NULL, "Wi-Fi password");
 	CHECK(str_check("host", sizeof(app_cfg.mqtt_host) - 1, true), "MQTT host");
-	CHECK(num_ok(field("port"), 1, 65535) ? NULL : "1-65535", "MQTT port");
+	CHECK(form_num_ok(field("port"), 1, 65535) ? NULL : "1-65535", "MQTT port");
 	CHECK(str_check("user", sizeof(app_cfg.mqtt_user) - 1, false), "MQTT user");
 	CHECK(str_check("mpass", sizeof(app_cfg.mqtt_pass) - 1, false), "MQTT password");
 	CHECK(str_check("prefix", sizeof(app_cfg.topic_prefix) - 1, true), "Topic prefix");
 	CHECK(str_check("discovery", sizeof(app_cfg.discovery_prefix) - 1, true),
 	      "Discovery prefix");
-	CHECK(num_ok(field("max_bri"), 1, 100) ? NULL : "1-100", "Maximum output");
-	CHECK(num_ok(field("fade_ms"), 0, 60000) ? NULL : "0-60000", "Default fade");
-	CHECK(num_ok(field("led_count"), 1, LED_COUNT_MAX) ? NULL : "1-300", "Number of LEDs");
-	CHECK(num_ok(field("led_pin"), 0, 30) && led_pin_valid(atoi(field("led_pin")))
+	CHECK(form_num_ok(field("max_bri"), 1, 100) ? NULL : "1-100", "Maximum output");
+	CHECK(form_num_ok(field("fade_ms"), 0, 60000) ? NULL : "0-60000", "Default fade");
+	CHECK(form_num_ok(field("led_count"), 1, LED_COUNT_MAX) ? NULL : "1-300", "Number of LEDs");
+	CHECK(form_num_ok(field("led_pin"), 0, 30) && led_pin_valid(atoi(field("led_pin")))
 		      ? NULL : "not on the list", "Data pin");
-	CHECK(num_ok(field("fx_speed"), LED_SPEED_MIN, LED_SPEED_MAX) ? NULL : "10-400",
+	CHECK(form_num_ok(field("fx_speed"), LED_SPEED_MIN, LED_SPEED_MAX) ? NULL : "10-400",
 	      "Effect speed");
-	CHECK(num_ok(field("fx_reverse"), 0, 1) ? NULL : "invalid", "Effect direction");
-	CHECK(num_ok(field("th_interval"), TH_INTERVAL_MIN, TH_INTERVAL_MAX) ? NULL : "10-3600",
+	CHECK(form_num_ok(field("fx_reverse"), 0, 1) ? NULL : "invalid", "Effect direction");
+	CHECK(form_num_ok(field("th_interval"), TH_INTERVAL_MIN, TH_INTERVAL_MAX) ? NULL : "10-3600",
 	      "Read interval");
 	CHECK(climate_parse_tenths(field("t_offset"), -TH_T_OFFSET_MAX, TH_T_OFFSET_MAX, &tv)
 		      ? "-10.0 to 10.0"
@@ -639,7 +577,7 @@ static const char *validate(void)
 		snprintf(key, sizeof(key), "relay%d_boot", i + 1);
 		CHECK(field(key) && boot_policy_parse(field(key)) >= 0 ? NULL : "invalid", key);
 		snprintf(key, sizeof(key), "relay%d_auto", i + 1);
-		CHECK(num_ok(field(key), 0, 86400) ? NULL : "0-86400", key);
+		CHECK(form_num_ok(field(key), 0, 86400) ? NULL : "0-86400", key);
 	}
 	CHECK(str_check("ntp", sizeof(app_cfg.ntp_server) - 1, false), "NTP server");
 	CHECK(str_check("tz", sizeof(app_cfg.tz) - 1, true), "Time zone");
@@ -729,44 +667,15 @@ static const char *header(const struct http_request_ctx *req, const char *name)
 	return NULL;
 }
 
-/* A browser's POST names the page it came from (Origin, else Referer): it must
- * be this device as the browser addressed it (Host). Clients that send neither,
- * such as curl, are not browsers carrying someone's stored login. */
 static bool same_origin(const struct http_request_ctx *req)
 {
-	const char *host = header(req, "Host");
-	const char *from = header(req, "Origin");
-	size_t n;
-
-	if (req->headers_status == HTTP_HEADER_STATUS_DROPPED) {
-		return false;
-	}
-	from = from ? from : header(req, "Referer");
-	if (!from) {
-		return true;
-	}
-	if (!host || strncasecmp(from, "http://", 7)) {
-		return false;
-	}
-	from += 7;
-	n = strcspn(from, "/");
-	return n == strlen(host) && !strncasecmp(from, host, n);
+	return form_same_origin(header(req, "Host"), header(req, "Origin"),
+				header(req, "Referer"),
+				req->headers_status == HTTP_HEADER_STATUS_DROPPED);
 }
 
 static int fail_count;
 static int64_t fail_until;
-
-/* Constant-time compare, so the time taken says nothing about the password. */
-static bool equal(const char *a, const char *b)
-{
-	size_t la = strlen(a), lb = strlen(b);
-	uint8_t diff = la != lb;
-
-	for (size_t i = 0; i < la; i++) {
-		diff |= (uint8_t)(a[i] ^ b[i % MAX(lb, 1)]);
-	}
-	return !diff;
-}
 
 enum access { ACCESS_OK, ACCESS_ASK, ACCESS_OFF, ACCESS_PAUSED };
 
@@ -812,7 +721,7 @@ static enum access check_access(struct http_client_ctx *client,
 
 		if (colon) {
 			*colon = '\0';
-			bool ok = equal(cred, ADMIN_USER) & equal(colon + 1, admin_pass);
+			bool ok = form_equal(cred, ADMIN_USER) & form_equal(colon + 1, admin_pass);
 
 			memset(cred, 0, sizeof(cred));
 			if (ok) {
@@ -942,8 +851,8 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 	}
 	body[len] = '\0';
 	len = 0;
-	parse_form(body);
-	if (cross_site || !csrf[0] || !field("csrf") || !equal(field("csrf"), csrf)) {
+	form_parse(&form, body);
+	if (cross_site || !form_csrf_ok(&form, csrf)) {
 		memset(body, 0, sizeof(body));
 		LOG_WRN("save refused: %s", cross_site ? "posted from another site" : "stale form");
 		render_form("Not saved: the form is old or came from another site. "
@@ -1013,7 +922,7 @@ static enum http_status api_check(struct http_client_ctx *client,
 	if (k_uptime_get() < api_fail_until) {
 		return HTTP_429_TOO_MANY_REQUESTS;
 	}
-	if (v && !strncasecmp(v, "Bearer ", 7) && equal(v + 7, api_token)) {
+	if (v && !strncasecmp(v, "Bearer ", 7) && form_equal(v + 7, api_token)) {
 		api_fail_count = 0;
 		return 0;
 	}
