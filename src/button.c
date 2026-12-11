@@ -44,7 +44,7 @@ static void factory_handler(struct k_work *work)
 		flash_area_close(fa);
 	}
 	k_sleep(K_MSEC(500));
-	sys_reboot(SYS_REBOOT_COLD);
+	app_reboot("factory reset");
 }
 static K_WORK_DELAYABLE_DEFINE(factory_work, factory_handler);
 

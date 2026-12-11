@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
+ * SMP (MCUmgr) hooks. `os reset` tells Home Assistant first (app_reboot's
+ * offline), then lets MCUmgr reset.
+ *
  * Settings over SMP (MCUmgr settings group), for a board without USB: write
  * only, and only keys that hold no secret and cannot lock the owner out. Each
  * write is stored at once; it applies at the next boot (`smpmgr os reset`).
@@ -12,14 +15,16 @@
 #include <zephyr/kernel.h>
 #include <zephyr/init.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
 #include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
 #include <zephyr/mgmt/mcumgr/mgmt/mgmt_defines.h>
 #include <zephyr/mgmt/mcumgr/grp/settings_mgmt/settings_mgmt_callbacks.h>
+#include <zephyr/mgmt/mcumgr/grp/os_mgmt/os_mgmt_callbacks.h>
 #include <zephyr/settings/settings.h>
 
 #include "app.h"
 
-LOG_MODULE_REGISTER(smp_settings, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(smp_hooks, LOG_LEVEL_INF);
 
 #define VAL_MAX 128
 
@@ -89,15 +94,30 @@ static enum mgmt_cb_return access_cb(uint32_t event, enum mgmt_cb_return prev_st
 	return MGMT_CB_ERROR_RC;
 }
 
-static struct mgmt_callback cb = {
+static enum mgmt_cb_return reset_cb(uint32_t event, enum mgmt_cb_return prev_status,
+				    int32_t *rc, uint16_t *group, bool *abort_more, void *data,
+				    size_t data_size)
+{
+	LOG_WRN("restart: requested over SMP");
+	mqtt_ha_going_down(); /* MCUmgr resets 250 ms later */
+	log_panic(); /* flush the log before that */
+	return MGMT_CB_OK;
+}
+
+static struct mgmt_callback settings_hook = {
 	.callback = access_cb,
 	.event_id = MGMT_EVT_OP_SETTINGS_MGMT_ACCESS,
 };
+static struct mgmt_callback reset_hook = {
+	.callback = reset_cb,
+	.event_id = MGMT_EVT_OP_OS_MGMT_RESET,
+};
 
-static int smp_settings_init(void)
+static int smp_hooks_init(void)
 {
-	mgmt_callback_register(&cb);
+	mgmt_callback_register(&settings_hook);
+	mgmt_callback_register(&reset_hook);
 	return 0;
 }
 
-SYS_INIT(smp_settings_init, APPLICATION, 99);
+SYS_INIT(smp_hooks_init, APPLICATION, 99);

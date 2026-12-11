@@ -17,6 +17,7 @@
 #include <zephyr/device.h>
 #include <zephyr/dfu/mcuboot.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/task_wdt/task_wdt.h>
 
@@ -66,6 +67,15 @@ static void workq_feed(struct k_work *work)
 int health_wdt_add(uint32_t timeout_ms, const char *name)
 {
 	return task_wdt_add(timeout_ms, wdt_expired, (void *)name);
+}
+
+FUNC_NORETURN void app_reboot(const char *why)
+{
+	LOG_WRN("restart: %s", why);
+	mqtt_ha_going_down();
+	k_sleep(K_MSEC(200)); /* let TCP send it */
+	log_panic(); /* flush the log: deferred lines would be lost */
+	sys_reboot(SYS_REBOOT_COLD);
 }
 
 static void confirm_timeout(struct k_work *work)

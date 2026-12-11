@@ -38,8 +38,8 @@ bool provision_active(void)
 
 static void timeout_handler(struct k_work *work)
 {
-	LOG_WRN("setup mode: no configuration after %d min, rebooting", 15);
-	sys_reboot(SYS_REBOOT_COLD);
+	LOG_WRN("setup mode: no configuration after %d min", 15);
+	app_reboot("setup mode timed out");
 }
 static K_WORK_DELAYABLE_DEFINE(timeout_work, timeout_handler);
 

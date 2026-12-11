@@ -223,9 +223,7 @@ static void fota_thread(void)
 		}
 		if (rc == 0) {
 			mqtt_ha_fota_progress(100);
-			LOG_INF("rebooting into the new image");
-			k_sleep(K_SECONDS(2)); /* let MQTT send the state */
-			sys_reboot(SYS_REBOOT_COLD);
+			app_reboot("new image downloaded"); /* MQTT sends 100 %, then offline */
 		}
 		LOG_ERR("FOTA failed: %d", rc);
 		mqtt_ha_fota_progress(-1);

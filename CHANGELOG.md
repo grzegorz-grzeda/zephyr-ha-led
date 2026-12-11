@@ -5,6 +5,22 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-11
+
+### Added
+
+- Planned restarts tell Home Assistant first: `app_reboot()` publishes `offline`
+  (retained) on `zled/<id>/status` and disconnects cleanly (a clean DISCONNECT skips the
+  LWT), then reboots. Used by the HA Restart button, Save and restart, FOTA from HA,
+  SMP `os reset` (hook), factory reset and the setup-mode timeout. The log is flushed
+  before the reboot.
+- The open tab is in the address (`#wifi`, `#light`, ...): a reload, a save or the
+  token page's Back returns to it.
+
+### Changed
+
+- `smp_settings.c` is now `smp_hooks.c` (settings access and reset hooks).
+
 ## [0.18.0] - 2026-12-11
 
 ### Added

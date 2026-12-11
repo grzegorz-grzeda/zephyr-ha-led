@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <zephyr/toolchain.h>
 
 /* Longest strip the firmware drives (devicetree chain-length). */
 #define LED_COUNT_MAX 300
@@ -162,6 +163,8 @@ int health_init(void);
 int health_wdt_add(uint32_t timeout_ms, const char *name); /* channel or < 0 */
 const char *health_wdt_task(void); /* task that starved before this boot, or NULL */
 void health_image_ok(void); /* confirm a new image: it reached the broker */
+/* Planned restart: Home Assistant is told first (MQTT "offline"), then reboot. */
+FUNC_NORETURN void app_reboot(const char *why);
 
 void wifi_start(void);
 
@@ -182,6 +185,8 @@ void mqtt_ha_relay_auto_changed(int idx);
 void mqtt_ha_fx_changed(void); /* effect speed or direction */
 void mqtt_ha_climate_changed(void);  /* new temperature/humidity reading */
 void mqtt_ha_clock_changed(void);    /* first sync or new zone: republish diag */
+/* Publish "offline" (retained) and disconnect cleanly, at most 3 s; no reconnect after. */
+void mqtt_ha_going_down(void);
 /* FOTA progress for HA's update entity: 0-100 %, -1 = done or failed. */
 void mqtt_ha_fota_progress(int pct);
 

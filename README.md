@@ -91,7 +91,8 @@ On your network the same page is at `http://zled-<mac>.local/` (or the device's 
 user `admin` and the admin password. Tabs: Status (network, signal, uptime, last reset,
 time), Wi-Fi, MQTT, Light, Relays, Sensor, Time, Firmware, Access. It shows every setting below; passwords are never
 shown, an empty password field keeps the stored one. Saving checks all values first,
-stores them and restarts the device. The page then asks the device every 2 s whether it
+stores them and restarts the device. The open tab is in the address (`#light`), so a
+reload or a save comes back to it. The page then asks the device every 2 s whether it
 is back (`/alive`, a random ID per boot, open) and returns to the settings when it is;
 after 30 s it says the restart takes long, after 90 s to check the device (power, Wi-Fi,
 the saved settings; with a wrong network it opens its setup access point).
@@ -385,6 +386,11 @@ HA's 100 % then gives 30 % of the current. A lit LED never rounds down to dark.
 | `zled/<id>/diag` | out, every minute | `{"rssi":-77,"ssid":"...","channel":10,"ip":"10.0.20.45","uptime":3600,"reset":"power-on","time":"2026-12-08 21:16:10 CET","synced":"2026-12-08T21:16:10+01:00"}` |
 
 The device appears in HA automatically (MQTT integration, discovery on).
+
+A planned restart (HA's Restart, Save and restart, FOTA, SMP `os reset`, factory reset)
+publishes `offline` on `status` before it reboots, so HA shows the device unavailable at
+once; a crash or power cut is caught by the LWT after the broker's keep-alive timeout.
+The shell's `kernel reboot` skips this.
 
 ## HTTP API
 

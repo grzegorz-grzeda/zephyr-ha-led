@@ -402,14 +402,29 @@ static void render_form(const char *msg)
 		 "unencrypted (HTTP) on your network.");
 	out("</div></section>");
 
-	/* Token buttons post their own form, so Enter in a field still saves. A
-	 * required field on a hidden tab: show its tab instead of a silent failure. */
+	/* Token buttons post their own form, so Enter in a field still saves. The
+	 * open tab is in the address (#wifi), so a reload or a save comes back to it.
+	 * A required field on a hidden tab: show its tab instead of a silent failure. */
 	out("<div class=s><button>Save and restart</button></div></div></form>"
 	    "<form id=tk method=post action=/save><input type=hidden name=csrf value=%s></form>"
-	    "<script>document.querySelectorAll('section input').forEach(function(i){"
-	    "i.addEventListener('invalid',function(){document.getElementById('t'+"
-	    "i.closest('section').dataset.t).checked=true})})</script></body></html>",
-	    csrf);
+	    "<script>var T=[", csrf);
+	for (size_t i = 0; i < ARRAY_SIZE(tabs); i++) {
+		out("%s'", i ? "," : "");
+		for (const char *c = tabs[i]; *c; c++) {
+			if ((*c | 0x20) >= 'a' && (*c | 0x20) <= 'z') {
+				out("%c", *c | 0x20);
+			}
+		}
+		out("'");
+	}
+	out("],R=document.querySelectorAll('input[name=_t]'),F=document.forms;"
+	    "function go(i){R[i].checked=true;history.replaceState(null,'','#'+T[i]);"
+	    "F[0].action=F[1].action='/save#'+T[i]}"
+	    "R.forEach(function(r,i){r.addEventListener('change',function(){go(i)})});"
+	    "var h=T.indexOf(location.hash.slice(1));if(h>=0)go(h);"
+	    "document.querySelectorAll('section input').forEach(function(i){"
+	    "i.addEventListener('invalid',function(){go(+i.closest('section').dataset.t)})})"
+	    "</script></body></html>");
 }
 
 /*
@@ -443,7 +458,7 @@ static void render_saved(bool setup)
 	    "setTimeout(poll,2000)}"
 	    "function poll(){fetch('/alive',{cache:'no-store',signal:AbortSignal.timeout(3000)})"
 	    ".then(function(r){return r.text()}).then(function(x){"
-	    "if(x.trim()&&x.trim()!=b)location.href='/';else next()}).catch(next)}"
+	    "if(x.trim()&&x.trim()!=b)location.href='/'+location.hash;else next()}).catch(next)}"
 	    "setTimeout(poll,3000)</script></body></html>",
 	    boot_id, app_device_id() + strlen(app_device_id()) - 6);
 }
@@ -462,7 +477,7 @@ static void render_token(void)
 		    "http://zled-%s.local/api/light</code></p>",
 		    api_token, api_token, app_device_id());
 	}
-	out("<p><a href=/>Back</a></p></div></div></body></html>");
+	out("<p><a href=/#access>Back</a></p></div></div></body></html>");
 }
 
 /* New API token (128 random bits), or none: stored, in use at once. */
@@ -693,7 +708,7 @@ static int save_all(void)
 
 static void reboot_handler(struct k_work *work)
 {
-	sys_reboot(SYS_REBOOT_COLD);
+	app_reboot("configuration saved");
 }
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot_handler);
 

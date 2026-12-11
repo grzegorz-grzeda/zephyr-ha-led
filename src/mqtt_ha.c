@@ -86,6 +86,12 @@ static atomic_t fota_pct = ATOMIC_INIT(-1);
 static atomic_t version_dirty;
 static atomic_t diag_dirty;
 static bool connected, closed;
+/* Planned restart (mqtt_ha_going_down): say offline, then stay down. */
+static atomic_t going_down;
+static atomic_t session_ready;
+static K_SEM_DEFINE(down_done, 0, 1);
+static k_tid_t mqtt_self;
+
 
 static struct mqtt_utf8 utf8(const char *s)
 {
@@ -102,6 +108,14 @@ static int publish(const char *topic, const char *msg, bool retain)
 	};
 
 	return mqtt_publish(&client, &p);
+}
+
+/* Offline first: a clean DISCONNECT suppresses the LWT, so HA would not know. */
+static void say_offline(void)
+{
+	publish(t_status, "offline", true);
+	mqtt_disconnect(&client, NULL);
+	LOG_INF("told the broker: offline");
 }
 
 static int publish_state(void)
@@ -493,10 +507,7 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 			LOG_WRN("FOTA already running");
 		}
 	} else if (restart && !strcmp(buf, "PRESS")) {
-		LOG_WRN("restart requested over MQTT");
-		mqtt_disconnect(c, NULL);
-		k_sleep(K_MSEC(200));
-		sys_reboot(SYS_REBOOT_COLD);
+		app_reboot("requested over MQTT");
 	}
 }
 
@@ -644,6 +655,7 @@ static void session(void)
 			LOG_INF("connected to %s:%u", app_cfg.mqtt_host, app_cfg.mqtt_port);
 			rc = on_connected();
 			ready = true;
+			atomic_set(&session_ready, 1);
 			if (rc == 0) {
 				health_image_ok();
 			}
@@ -674,17 +686,24 @@ static void session(void)
 				rc = publish_relay_auto(i);
 			}
 		}
+		if (ready && atomic_get(&going_down)) {
+			say_offline();
+			k_sem_give(&down_done);
+			break;
+		}
 		if (rc) {
 			LOG_WRN("connection error: %d", rc);
 			break;
 		}
 	}
+	atomic_clear(&session_ready);
 }
 
 static void mqtt_thread(void)
 {
 	const char *id = app_device_id();
 
+	mqtt_self = k_current_get();
 	snprintf(t_base, sizeof(t_base), "%s/%s", app_cfg.topic_prefix, id);
 	snprintf(t_status, sizeof(t_status), "%s/status", t_base);
 	snprintf(t_state, sizeof(t_state), "%s/state", t_base);
@@ -707,6 +726,10 @@ static void mqtt_thread(void)
 
 	for (;;) {
 		task_wdt_feed(wdt_ch);
+		if (atomic_get(&going_down)) {
+			k_sleep(K_SECONDS(1)); /* the reboot is coming */
+			continue;
+		}
 		if (!atomic_get(&online)) {
 			k_sem_take(&net_up, K_SECONDS(60));
 			continue;
@@ -774,6 +797,21 @@ void mqtt_ha_fx_changed(void)
 void mqtt_ha_climate_changed(void)
 {
 	atomic_set(&climate_dirty, 1);
+}
+
+void mqtt_ha_going_down(void)
+{
+	bool up = atomic_get(&session_ready);
+
+	atomic_set(&going_down, 1);
+	if (!up) {
+		return;
+	}
+	if (k_current_get() == mqtt_self) {
+		say_offline(); /* from a command handled on the MQTT thread */
+		return;
+	}
+	k_sem_take(&down_done, K_SECONDS(3));
 }
 
 void mqtt_ha_clock_changed(void)

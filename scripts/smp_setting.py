@@ -5,7 +5,7 @@
     scripts/smp_setting.py IP KEY VALUE [--reset]
 
 KEY without "app/" (e.g. led_pin). Only the keys the firmware allows (no
-passwords, token or Wi-Fi; see src/smp_settings.c) are accepted; the value
+passwords, token or Wi-Fi; see src/smp_hooks.c) are accepted; the value
 applies after a restart. Needs smpclient (pip install smpclient).
 """
 import argparse

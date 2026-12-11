@@ -30,6 +30,7 @@ Built in two days (2026-12-07 and 08) in short verified steps, each released as 
 | 0.16.0 | Progress effect, HTTP API with a token, page layout |
 | 0.17.0 | LED data on one pin chosen at runtime (ADR-0006) |
 | 0.18.0 | settings over SMP (write only, no secrets), restart watch on the saved page |
+| 0.19.0 | offline to HA before planned restarts, tab in the address |
 
 ## Conventions
 

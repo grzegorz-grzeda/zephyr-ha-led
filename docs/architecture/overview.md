@@ -43,7 +43,7 @@ MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image s
 | `wifi.c` | Connect to the stored network, retry; start setup mode when none |
 | `provision.c` | Setup mode: open AP `zled-<id>`, DHCP server, catch-all DNS, 15 min limit (ADR-0003) |
 | `web.c` | Configuration page and its access rules (ADR-0003), HTTP API `/api/light` (bearer token), `/alive` boot ID |
-| `smp_settings.c` | SMP settings access hook: writes of non-secret `app/` keys only |
+| `smp_hooks.c` | SMP hooks: `os reset` says offline first; settings writes of non-secret `app/` keys only |
 | `mqtt_ha.c` | MQTT client thread, HA discovery and commands, diagnostics, update entity |
 | `fota.c` | HTTP download into image-1, version check, test boot (ADR-0002) |
 | `health.c` | Task watchdog, deferred image confirmation (ADR-0004) |
