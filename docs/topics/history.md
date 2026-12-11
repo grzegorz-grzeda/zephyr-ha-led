@@ -32,6 +32,7 @@ Built in two days (2026-12-07 and 08) in short verified steps, each released as 
 | 0.18.0 | settings over SMP (write only, no secrets), restart watch on the saved page |
 | 0.19.0 | offline to HA before planned restarts, tab in the address |
 | 0.19.1 | New token on the page made no token (fixed) |
+| 0.19.2 | unit tests in CI (ASan, UBSan), pure logic moved out of firmware files |
 
 ## Conventions
 

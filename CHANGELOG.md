@@ -5,6 +5,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-11
+
 ### Added
 
 - Unit tests on `native_sim` (`tests/unit`, ztest, run by twister in CI; a release now
