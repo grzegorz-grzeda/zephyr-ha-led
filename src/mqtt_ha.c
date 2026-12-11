@@ -53,7 +53,6 @@
 #include <zephyr/task_wdt/task_wdt.h>
 
 #include "app.h"
-#include "led_fx.h"
 #include "progress.h"
 
 LOG_MODULE_REGISTER(mqtt_ha, LOG_LEVEL_INF);
@@ -580,10 +579,7 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 			led_set_max_pct((uint8_t)CLAMP(pct, 1, 100));
 		}
 	} else if (identify && !strcmp(buf, "PRESS")) {
-		struct led_state white = {.brightness = 255, .r = 255, .g = 255, .b = 255};
-
-		LOG_INF("identify");
-		led_flash(&white, FX_FLASH_SHORT_MS);
+		led_identify();
 	} else if (reverse) {
 		if (!strcmp(buf, "ON") || !strcmp(buf, "OFF")) {
 			led_set_reverse(buf[1] == 'N');

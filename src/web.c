@@ -338,6 +338,8 @@ static void render_form(const char *msg)
 	    "</select></label>",
 	    app_cfg.led_reverse ? "" : " selected", app_cfg.led_reverse ? " selected" : "");
 	out_policy("At power-on", "led_boot", app_cfg.led_boot);
+	out("<div class=bt><button form=tk class=b2 name=act value=identify>Identify</button></div>");
+	out_hint("Blinks the LEDs white for 2 s, to find this board. Nothing is saved.");
 	out("</div>");
 
 	section(4);
@@ -860,8 +862,16 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 		send_page(rsp, HTTP_403_FORBIDDEN);
 		return 0;
 	}
-	/* Token buttons act on their own: nothing else is saved, no restart. */
+	/* Token and Identify buttons act on their own: nothing else is saved, no restart. */
 	const char *act = field("act");
+
+	if (act && !strcmp(act, "identify")) {
+		memset(body, 0, sizeof(body));
+		led_identify();
+		page_len = 0; /* 204: the browser stays on the page as it is */
+		send_page(rsp, HTTP_204_NO_CONTENT);
+		return 0;
+	}
 
 	if (act && (!strcmp(act, "token_new") || !strcmp(act, "token_off"))) {
 		bool make = act[6] == 'n'; /* before the wipe: act points into body */

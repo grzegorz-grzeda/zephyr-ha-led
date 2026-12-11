@@ -334,6 +334,14 @@ int led_flash(const struct led_state *look, uint32_t ms)
 	return 0;
 }
 
+int led_identify(void)
+{
+	static const struct led_state white = {.brightness = 255, .r = 255, .g = 255, .b = 255};
+
+	LOG_INF("identify");
+	return led_flash(&white, FX_FLASH_SHORT_MS);
+}
+
 int led_set(const struct led_state *s)
 {
 	return led_set_fade(s, app_cfg.led_fade_ms);

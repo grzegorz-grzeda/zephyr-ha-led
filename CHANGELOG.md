@@ -5,6 +5,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-11
+
 ### Added
 
 - Home Assistant: `flash` (`short` 2 s, `long` 10 s) blinks the command's color, then
@@ -12,6 +14,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 - Home Assistant entities in the device's configuration: **Power-on behavior** (select:
   `off`, `on`, `last`), **Maximum output** (number, 1-100 %), **Identify** (button, blinks
   white for 2 s).
+- **Identify** on the configuration page (Light tab): the same 2 s white blink, nothing
+  saved, no restart; the page answers 204 and stays as it is.
 
 ### Changed
 

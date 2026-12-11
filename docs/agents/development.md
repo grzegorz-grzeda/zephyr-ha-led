@@ -62,7 +62,7 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
 - **Downgrade prevention**: HTTP FOTA of an older image is refused before writing; an older image marked for test over SMP is erased by MCUboot.
 - **mDNS**: a query from an ephemeral port gets TTL 10 s by design (RFC 6762 legacy unicast); the configured TTL (`CONFIG_MDNS_RESPONDER_TTL`, 120) applies to real mDNS queriers.
 
-- **Flash, Identify, power-on, cap**: `led flash`, `led flash long`, `led flash bogus` (refused); over the API `{"flash":"short"}` 200 with the state unchanged, `{"flash":"blink"}` 400. `led boot on`/`last` and `led max 50`/`100` must reach HA's Power-on behavior and Maximum output at once; HA's Identify blinks white 2 s. Put the owner's values back.
+- **Flash, Identify, power-on, cap**: `led flash`, `led flash long`, `led flash bogus` (refused); over the API `{"flash":"short"}` 200 with the state unchanged, `{"flash":"blink"}` 400. `led boot on`/`last` and `led max 50`/`100` must reach HA's Power-on behavior and Maximum output at once; HA's Identify blinks white 2 s. The page's Identify (auth-bypass image): `curl -H "Origin: http://<ip>" -d "csrf=<csrf>&act=identify" http://<ip>/save` gives 204, a bad CSRF or another Origin 403. Put the owner's values back.
 
 ## Gotchas
 

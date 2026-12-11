@@ -33,6 +33,7 @@ Built in two days (2026-12-07 and 08) in short verified steps, each released as 
 | 0.19.0 | offline to HA before planned restarts, tab in the address |
 | 0.19.1 | New token on the page made no token (fixed) |
 | 0.19.2 | unit tests in CI (ASan, UBSan), pure logic moved out of firmware files |
+| 0.20.0 | HA flash, Power-on behavior, Maximum output, Identify (HA and the page) |
 
 ## Conventions
 

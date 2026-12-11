@@ -91,6 +91,8 @@ int led_set_fade(const struct led_state *s, uint32_t transition_ms);
 /* Blink `look`'s color and brightness (white if black) for `ms`, then show the
  * light as it is; the state does not change. A command ends it early. */
 int led_flash(const struct led_state *look, uint32_t ms);
+/* Identify (HA button, the page): blink white for 2 s. */
+int led_identify(void);
 int led_effect_count(void);
 const char *led_effect_name(int idx);
 int led_effect_find(const char *name); /* index, or -ENOENT */
