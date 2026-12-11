@@ -5,6 +5,20 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-11
+
+### Added
+
+- LED data pin `app/led_pin`: GPIO8 (board LED, default), 22 (strip connector), 0, 1, 2,
+  3, 10, 11 or 23; a drop-down on the Light tab, shell `led pin [n]`, applied at once
+  (ADR-0006).
+
+### Changed
+
+- The data goes only to the chosen pin, no longer to GPIO8 and GPIO22 together: the
+  board LED stays dark with a strip on another pin. A device updated with more than one
+  LED set stores GPIO22 once, so its strip keeps working.
+
 ## [0.16.0] - 2026-12-11
 
 ### Added

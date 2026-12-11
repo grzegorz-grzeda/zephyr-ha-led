@@ -29,4 +29,5 @@
 - **Setup mode**: open access point `zled-<id>` with DHCP and a catch-all DNS, so the configuration page opens as a captive portal; entered when no Wi-Fi network is stored.
 - **Configuration page**: the device's web page (port 80) with every setting; open on the setup AP, behind the admin password on the home network.
 - **Admin password**: the configuration page's password (`app/admin`, user `admin`, HTTP Basic); the page is off until it is set.
-- **LED count**: how many LEDs of the strip on GPIO22 are in use (`app/led_count`); 1 = only the board's own LED.
+- **LED count**: how many LEDs on the data pin are in use (`app/led_count`); 1 = a single LED such as the board's own.
+- **Data pin**: the GPIO that alone gets the WS2812 data (`app/led_pin`): 8 = the board's LED (default), 22 = the strip connector.

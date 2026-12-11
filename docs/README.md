@@ -39,7 +39,8 @@ Start with [CLAUDE.md](../CLAUDE.md) (project profile, rules), then [agents/deve
 | [ADR-0002](architecture/adr/0002-http-fota-from-home-assistant.md) | Firmware updates over HTTP from Home Assistant | done | HA update entity drives FOTA |
 | [ADR-0003](architecture/adr/0003-setup-ap-and-configuration-page-access.md) | Setup access point and who may use the configuration page | done | Open AP with time limit, admin password |
 | [ADR-0004](architecture/adr/0004-confirm-image-after-broker.md) | Confirm a new image only after it reaches the MQTT broker | done | Rollback when the new image cannot connect |
-| [ADR-0005](architecture/adr/0005-one-image-runtime-led-count.md) | One image for every board: mirrored LED pins and a runtime LED count | done | GPIO8+GPIO22, `app/led_count` |
+| [ADR-0005](architecture/adr/0005-one-image-runtime-led-count.md) | One image for every board: mirrored LED pins and a runtime LED count | superseded | GPIO8+GPIO22, `app/led_count` |
+| [ADR-0006](architecture/adr/0006-runtime-led-data-pin.md) | LED data on one pin chosen at runtime | done | `app/led_pin`, pinctrl at runtime |
 
 ## Specs
 

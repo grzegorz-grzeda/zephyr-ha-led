@@ -312,8 +312,20 @@ static void render_form(const char *msg)
 	out("<div class=c><h2>Light</h2>");
 	out_num("Maximum output (%)", "max_bri", app_cfg.led_max_pct, 1, 100,
 		"Caps the LEDs; Home Assistant still shows 0-100 %.");
+	size_t npins;
+	const uint8_t *pins = led_pins(&npins);
+
+	out("<label>Data pin<select name=led_pin>");
+	for (size_t i = 0; i < npins; i++) {
+		out("<option value=%u%s>GPIO%u%s</option>", pins[i],
+		    pins[i] == app_cfg.led_pin ? " selected" : "", pins[i],
+		    i == 0 ? ", board LED" : pins[i] == 22 ? ", strip connector" : "");
+	}
+	out("</select>");
+	out_hint("Only this pin gets the data; the board LED stays dark on another.");
+	out("</label>");
 	out_num("Number of LEDs", "led_count", app_cfg.led_count, 1, LED_COUNT_MAX,
-		"1 = the LED on the board. A strip on GPIO22: its length.");
+		"1 = a single LED, such as the board's. A strip: its length.");
 	out_num("Default fade (ms)", "fade_ms", app_cfg.led_fade_ms, 0, 60000,
 		"When a command gives no transition.");
 	out_num("Effect speed (%)", "fx_speed", app_cfg.led_speed, LED_SPEED_MIN, LED_SPEED_MAX,
@@ -562,6 +574,8 @@ static const char *validate(void)
 	CHECK(num_ok(field("max_bri"), 1, 100) ? NULL : "1-100", "Maximum output");
 	CHECK(num_ok(field("fade_ms"), 0, 60000) ? NULL : "0-60000", "Default fade");
 	CHECK(num_ok(field("led_count"), 1, LED_COUNT_MAX) ? NULL : "1-300", "Number of LEDs");
+	CHECK(num_ok(field("led_pin"), 0, 30) && led_pin_valid(atoi(field("led_pin")))
+		      ? NULL : "not on the list", "Data pin");
 	CHECK(num_ok(field("fx_speed"), LED_SPEED_MIN, LED_SPEED_MAX) ? NULL : "10-400",
 	      "Effect speed");
 	CHECK(num_ok(field("fx_reverse"), 0, 1) ? NULL : "invalid", "Effect direction");
@@ -620,7 +634,8 @@ static int save_wifi(void)
 static int save_all(void)
 {
 	static const char *const plain[] = {"host", "port", "user", "prefix", "discovery",
-					    "max_bri", "fade_ms", "led_count", "fx_speed", "fx_reverse",
+					    "max_bri", "fade_ms", "led_count", "led_pin", "fx_speed",
+					    "fx_reverse",
 					    "th_interval", "led_boot", "fw_url", "ntp", "tz"};
 	int rc = save_wifi();
 	int32_t t = 0, h = 0;

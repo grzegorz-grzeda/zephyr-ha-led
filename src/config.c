@@ -16,6 +16,7 @@ struct app_config app_cfg = {
 	.led_max_pct = CONFIG_APP_LED_MAX_BRIGHTNESS_PCT,
 	.led_fade_ms = CONFIG_APP_LED_TRANSITION_MS,
 	.led_count = CONFIG_APP_LED_COUNT,
+	.led_pin = LED_PIN_UNSET,
 	.led_speed = CONFIG_APP_LED_FX_SPEED,
 	.th_interval_s = CONFIG_APP_TH_INTERVAL,
 	.led_boot = BOOT_LAST,
@@ -73,6 +74,14 @@ static int app_set(const char *key, size_t len, settings_read_cb read_cb, void *
 
 		if (rc == 0) {
 			app_cfg.led_count = CLAMP(strtoul(port, NULL, 10), 1, LED_COUNT_MAX);
+		}
+		return rc;
+	} else if (!strcmp(key, "led_pin")) {
+		int rc = read_str(len, read_cb, cb_arg, port, sizeof(port));
+		int pin = rc == 0 ? (int)strtoul(port, NULL, 10) : -1;
+
+		if (led_pin_valid(pin)) {
+			app_cfg.led_pin = (uint8_t)pin;
 		}
 		return rc;
 	} else if (!strcmp(key, "fx_speed")) {

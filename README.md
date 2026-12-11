@@ -23,7 +23,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Timers | Auto-off per relay (stored, HA number), one-shot `relay <n> on <s>` in the shell |
 | Health | Task watchdog (system work queue, MQTT thread) on the hardware one; a new image is confirmed only after it reaches the broker |
 | Updates | HA update entity: installed version vs. the latest GitHub release, **Install** downloads it over HTTP from HA; HA Restart button |
-| LED | `led_strip` API, WS2812 over I2S; one build for the board's LED (GPIO8) and a strip on GPIO22 (up to 300 LEDs), length set at runtime |
+| LED | `led_strip` API, WS2812 over I2S; one build for the board's LED (GPIO8) or a strip on GPIO22 or another free pin (up to 300 LEDs), pin and length set at runtime |
 | Clock | SNTP (router's server from DHCP, else `pool.ntp.org`), POSIX time zone with daylight saving, real-time log timestamps |
 | Climate | Optional Sensirion SHT3x on I2C (GPIO6/7): temperature and humidity in HA, offsets, read interval |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
@@ -120,7 +120,8 @@ settings write string app/prefix zled
 settings write string app/discovery homeassistant
 settings write string app/max_bri 100
 settings write string app/fade_ms 500
-settings write string app/led_count 1        # LEDs on GPIO22, 1 = board LED only
+settings write string app/led_pin 8          # LED data pin: 8 (board LED), 22, 0-3, 10, 11, 23
+settings write string app/led_count 1        # LEDs on the data pin, 1 = a single LED
 settings write string app/fx_speed 100       # effect speed, 10-400 %
 settings write string app/fx_reverse 0       # 1 = effects run from the other end
 settings write string app/th_interval 30     # SHT3x read interval, 10-3600 s
@@ -445,10 +446,11 @@ reboots and MCUboot goes back to the old one. The old image keeps the saved sett
 
 | GPIO | Use |
 |---|---|
-| 8 | on-board WS2812 (I2S data, same signal as GPIO22) |
+| 8 | on-board WS2812: the LED data pin by default |
 | 9 | BOOT button (strapping pin, input after boot) |
 | 18, 19, 20, 21 | Relay 1-4 (SSR inputs, active high, 3.3 V) |
-| 22 | WS2812 strip data (pin "22"); strip 5 V and GND to the board's 5V and GND or its own supply |
+| 22 | WS2812 strip data (pin "22"), when chosen as the data pin; strip 5 V and GND to the board's 5V and GND or its own supply |
+| 0, 1, 2, 3, 10, 11, 23 | other choices for the LED data pin |
 | 6, 7 | I2C0 SDA, SCL: optional SHT3x temperature/humidity sensor |
 | 16, 17 | UART0 console (CH343) |
 
@@ -462,14 +464,22 @@ or use a transistor. Mains wiring is at your own risk.
 
 ## LED strip
 
-Every build sends the WS2812 data to both the board's LED (GPIO8) and pin 22, so the
-same firmware runs a board with or without a strip. Wire the strip's data to pin **22**,
-5 V and GND to the board's 5V and GND, then set its length:
+The WS2812 data goes to one pin, `app/led_pin`: GPIO8, the board's LED, by default.
+Wire the strip's data to pin **22** (or another free pin), 5 V and GND to the board's 5V
+and GND, then choose the pin and set the length:
 
-- page: Light tab, **Number of LEDs**, or
-- shell: `led count 60` (stored, applied at once; `led count 1` = the board's LED only).
+- page: Light tab, **Data pin** and **Number of LEDs**, or
+- shell: `led pin 22`, `led count 60` (stored, applied at once).
 
-The board's LED shows the strip's first pixel. Effects spread over the set length; pixels
+The choices are GPIO8 (board LED), 22 (strip connector), 0, 1, 2, 3, 10, 11 and 23: no
+strapping, I2C, USB, UART, relay or flash pins. Only the chosen pin gets the data; the
+board's LED stays dark with a strip on another pin. On a change, the LEDs on the old pin
+get a black frame first (WS2812s keep their last color).
+
+Up to 0.16 the data went to GPIO8 and GPIO22 together. A device updated from then with
+more than one LED set stores GPIO22 once at its first boot, so its strip keeps working.
+
+Effects spread over the set length; pixels
 past it stay dark. Up to 300 LEDs (`chain-length` in
 `boards/esp32c6_devkitc_esp32c6_hpcore.overlay`, `LED_COUNT_MAX` in `src/app.h`); color
 order is in `color-mapping` (GRB for WS2812B).

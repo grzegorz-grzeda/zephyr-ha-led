@@ -23,7 +23,10 @@
 #include <strings.h>
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/led_strip.h>
+#include <zephyr/drivers/pinctrl.h>
+#include <zephyr/dt-bindings/pinctrl/esp32c6-gpio-sigmap.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
 #include <zephyr/settings/settings.h>
@@ -37,6 +40,17 @@ LOG_MODULE_REGISTER(led, LOG_LEVEL_INF);
 #define STRIP_NODE DT_ALIAS(led_strip)
 #define STRIP_LEN  DT_PROP(STRIP_NODE, chain_length)
 #define TICK_MS    30
+
+/*
+ * The data pin is chosen at runtime (app/led_pin): devicetree routes the I2S
+ * data to the board's LED (GPIO8), route() moves it through the GPIO matrix.
+ * Free pins only: no strapping (4, 5, 9, 15), I2C (6, 7), USB (12, 13),
+ * UART0 (16, 17), relays (18-21) or flash (24-30) pins.
+ */
+#define BOARD_LED_PIN 8
+static const uint8_t pins[] = {BOARD_LED_PIN, 22, 0, 1, 2, 3, 10, 11, 23};
+static const struct device *const gpio0 = DEVICE_DT_GET(DT_NODELABEL(gpio0));
+static uint8_t pin_now = BOARD_LED_PIN;
 
 /* The driver always sends chain-length pixels; those past app/led_count stay dark. */
 BUILD_ASSERT(STRIP_LEN == LED_COUNT_MAX, "chain-length must match LED_COUNT_MAX");
@@ -647,13 +661,51 @@ static void tick_handler(struct k_work *work)
 	}
 }
 
+/* Move the data to `pin`. WS2812s keep their last color, so the old pin's
+ * LEDs get a black frame first (also after a reboot without power loss); the
+ * old pin then stays low. Called with the lock held, or before frames run. */
+static int route(uint8_t pin)
+{
+	pinctrl_soc_pin_t p = {.pinmux = ESP32_PINMUX(pin, ESP_NOSIG, ESP_I2SO_SD_OUT)};
+
+	memset(pixels, 0, sizeof(pixels));
+	led_strip_update_rgb(strip, pixels, STRIP_LEN);
+	k_msleep(20); /* 300 LEDs take 9 ms, then the latch */
+	if (pin == pin_now) {
+		return 0;
+	}
+	int rc = gpio_pin_configure(gpio0, pin_now, GPIO_OUTPUT_LOW);
+
+	rc = rc ?: pinctrl_configure_pins(&p, 1, PINCTRL_REG_NONE);
+	if (rc) {
+		LOG_ERR("LED data to GPIO%u failed: %d", pin, rc);
+		return rc;
+	}
+	pin_now = pin;
+	LOG_INF("LED data on GPIO%u", pin);
+	return 0;
+}
+
 int led_init(void)
 {
-	if (!device_is_ready(strip)) {
+	if (!device_is_ready(strip) || !device_is_ready(gpio0)) {
 		LOG_ERR("LED strip not ready");
 		return -ENODEV;
 	}
 	rng = sys_rand32_get() | 1;
+	if (app_cfg.led_pin == LED_PIN_UNSET) {
+		/* Up to 0.16 the data went to GPIO8 and GPIO22: a strip set up then
+		 * (more than one LED) is on 22, so store that once. */
+		if (app_cfg.led_count > 1) {
+			app_cfg.led_pin = 22;
+			settings_save_one("app/led_pin", "22", 2);
+			LOG_INF("strip of %u LEDs from before: data pin set to GPIO22",
+				app_cfg.led_count);
+		} else {
+			app_cfg.led_pin = CONFIG_APP_LED_PIN;
+		}
+	}
+	route(app_cfg.led_pin);
 
 	/* Start dark, then fade to the boot state (policy app/led_boot). */
 	struct led_state s = state;
@@ -742,6 +794,44 @@ int led_set_count(uint16_t n)
 	return settings_save_one("app/led_count", val, strlen(val));
 }
 
+const uint8_t *led_pins(size_t *count)
+{
+	*count = ARRAY_SIZE(pins);
+	return pins;
+}
+
+bool led_pin_valid(int pin)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(pins); i++) {
+		if (pins[i] == pin) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int led_set_pin(uint8_t pin)
+{
+	char val[4];
+
+	if (!led_pin_valid(pin)) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	int rc = route(pin);
+
+	if (!rc) {
+		app_cfg.led_pin = pin;
+	}
+	k_mutex_unlock(&lock);
+	k_work_reschedule(&tick, K_NO_WAIT);
+	if (rc) {
+		return rc;
+	}
+	snprintf(val, sizeof(val), "%u", pin);
+	return settings_save_one("app/led_pin", val, strlen(val));
+}
+
 int led_set_speed(uint16_t pct)
 {
 	char val[6];
@@ -801,7 +891,7 @@ int led_set_max_pct(uint8_t pct)
 
 /*
  * Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] | progress [%] |
- * max [1-100] | speed [10-400] | reverse [on|off] | count [1-300] | fade [ms] |
+ * max [1-100] | speed [10-400] | reverse [on|off] | pin [gpio] | count [1-300] | fade [ms] |
  * boot [off|on|last]. Without [ms] changes use the default fade.
  */
 static int cmd_on_off(const struct shell *sh, size_t argc, char **argv)
@@ -936,6 +1026,23 @@ static int cmd_reverse(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_pin(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc == 2) {
+		int rc = led_set_pin((uint8_t)strtoul(argv[1], NULL, 10));
+
+		if (rc == -EINVAL) {
+			shell_error(sh, "pins: 8 (board LED), 22, 0, 1, 2, 3, 10, 11, 23");
+		}
+		if (rc) {
+			return rc;
+		}
+	}
+	shell_print(sh, "LED data on GPIO%u%s", app_cfg.led_pin,
+		    app_cfg.led_pin == BOARD_LED_PIN ? " (board LED)" : "");
+	return 0;
+}
+
 static int cmd_count(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc == 2) {
@@ -1002,6 +1109,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 	SHELL_CMD_ARG(speed, NULL, "Effect speed, stored: speed [10-400 %]", cmd_speed, 1, 1),
 	SHELL_CMD_ARG(reverse, NULL, "Effects run backwards, stored: reverse [on|off]",
 		      cmd_reverse, 1, 1),
+	SHELL_CMD_ARG(pin, NULL, "LED data pin, stored: pin [8|22|0|1|2|3|10|11|23]", cmd_pin, 1,
+		      1),
 	SHELL_CMD_ARG(count, NULL, "Number of LEDs, stored: count [1-300]", cmd_count, 1, 1),
 	SHELL_CMD_ARG(fade, NULL, "Default fade, stored: fade [0-60000 ms]", cmd_fade, 1, 1),
 	SHELL_CMD_ARG(boot, NULL, "State at power-on, stored: boot [off|on|last]", cmd_boot, 1, 1),

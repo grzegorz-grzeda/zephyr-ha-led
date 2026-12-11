@@ -34,7 +34,7 @@ python3 apps/zephyr-ha-led/scripts/console.py --wait 3 "diag" "web"   # shell ov
 Zephyr app for the MuseLab nanoESP32-C6 (ESP32-C6, 8 MB flash), MCUboot (swap using offset) via sysbuild. One module per concern in `src/`, all sharing `app.h`:
 
 - `config.c` settings `app/*` → `struct app_config app_cfg` (strings in NVS, no NUL); `state.c` saved light/relay state (`state/*`, debounced).
-- `led.c` WS2812 over I2S (data on GPIO8 board LED **and** GPIO22 strip, same signal), effects, HSV fades, gamma, `app/led_count` of up to 300 (`LED_COUNT_MAX` = devicetree `chain-length`). Progress bar math in `progress.c` (pure C, host-test it).
+- `led.c` WS2812 over I2S (data on one pin, `app/led_pin`: GPIO8 board LED by default, GPIO22 strip; moved at runtime through pinctrl, ADR-0006), effects, HSV fades, gamma, `app/led_count` of up to 300 (`LED_COUNT_MAX` = devicetree `chain-length`). Progress bar math in `progress.c` (pure C, host-test it).
 - `light_json.c` the light's JSON, shared by MQTT `set` and the HTTP API; a bad value refuses the whole command.
 - `climate.c` optional SHT3x on I2C0 (GPIO6 SDA, GPIO7 SCL, 0x44 or 0x45, looked for at boot): read every `app/th_interval` s, offsets `app/t_offset`/`h_offset` in tenths; HA sensors only when present.
 - `clock.c` SNTP thread (DHCP option 42 server, then `app/ntp`, IPv4 only, every resolved address), hourly; `app/tz` POSIX TZ parsed by `tz.c` (pure C, host-test it with gcc against glibc). Log timestamps are realtime UTC.
@@ -49,7 +49,7 @@ More: `docs/README.md` (index), `docs/architecture/overview.md`, `docs/agents/de
 ## Rules for agents
 
 - Never type, read back or store a real password (Wi-Fi, MQTT, admin). The owner enters them (phone setup page, shell). Test saves with empty password fields: they keep the stored values.
-- Two physical boards exist: `404cca57c89c` (board LED, iot-06, 10.0.20.45) and `404cca57ca3c` (60-LED strip on GPIO22, iot-11, 10.0.20.49). Check the MAC (`esptool read-mac`) before an erase.
+- Two physical boards exist: `404cca57c89c` (board LED, iot-06, 10.0.20.45) and `404cca57ca3c` (60-LED strip on GPIO22, iot-11, 10.0.20.49); both store `app/led_pin` 22. Check the MAC (`esptool read-mac`) before an erase.
 - Never `esptool erase-flash` a board unless the owner asked: it wipes its configuration and it can only be re-provisioned by the owner.
 - A temporary test image with auth bypassed must never be committed; restore `src/web.c` before `west flash` of a real build (west rebuilds from the current sources).
 - Images are signed with MCUboot's public development key (ISSUE-0001): never call a build production-ready.

@@ -1,9 +1,8 @@
 /*
- * nanoESP32-C6 v1.0: WS2812 data from I2S goes, through the GPIO matrix, to
- * both the on-board LED (GPIO8) and the strip connector pin GPIO22 (pin "22"):
- * one build for boards with and without a strip. The board's LED shows the
- * strip's first pixel. chain-length is the longest strip; the number in use is
- * the runtime setting app/led_count (1 = the board's LED only).
+ * nanoESP32-C6 v1.0: WS2812 data from I2S goes to the on-board LED (GPIO8);
+ * the app moves it at boot to the pin in app/led_pin (e.g. GPIO22, the strip
+ * connector "22"), so one build serves boards with and without a strip.
+ * chain-length is the longest strip; the number in use is app/led_count.
  *
  * Relays (SSR inputs, active high) on GPIO18-21: no strapping (4, 5, 8, 9,
  * 15), JTAG (4-7), USB (12, 13), UART0 (16, 17), flash (24-30) pins, and
@@ -34,7 +33,7 @@
 
 &i2s_default {
 	group1 {
-		pinmux = <I2S_O_SD_GPIO8>, <I2S_O_SD_GPIO22>;
+		pinmux = <I2S_O_SD_GPIO8>;
 	};
 };
 

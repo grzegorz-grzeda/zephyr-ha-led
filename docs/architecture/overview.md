@@ -56,7 +56,7 @@ MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image s
 
 ## Interfaces (the SemVer contract)
 
-- Settings keys: `app/host`, `port`, `user`, `pass`, `prefix`, `discovery`, `max_bri`, `fade_ms`, `led_count`, `fx_speed`, `fx_reverse`, `th_interval`, `t_offset`, `h_offset`, `led_boot`, `relay<n>_boot`, `relay<n>_auto`, `fw_url`, `ntp`, `tz`, `admin`; `state/*`; Wi-Fi credentials.
+- Settings keys: `app/host`, `port`, `user`, `pass`, `prefix`, `discovery`, `max_bri`, `fade_ms`, `led_count`, `led_pin`, `api_token`, `fx_speed`, `fx_reverse`, `th_interval`, `t_offset`, `h_offset`, `led_boot`, `relay<n>_boot`, `relay<n>_auto`, `fw_url`, `ntp`, `tz`, `admin`; `state/*`; Wi-Fi credentials.
 - MQTT topics under `<prefix>/<device id>/` and discovery under `<discovery>/…/zled_<device id>…`; table in `README.md`.
 - Configuration page form field names (scripted clients use them).
 

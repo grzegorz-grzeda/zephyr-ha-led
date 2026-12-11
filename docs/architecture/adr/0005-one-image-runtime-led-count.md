@@ -2,15 +2,17 @@
 id: ADR-0005
 type: adr
 title: One image for every board: mirrored LED pins and a runtime LED count
-status: done
+status: superseded
 group: firmware
 related: [arch/overview]
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-11
 source: decided in development (v0.12.0)
 ---
 
 # ADR-0005: One image for every board: mirrored LED pins and a runtime LED count
+
+> Superseded in part by [ADR-0006](0006-runtime-led-data-pin.md) (v0.17.0): the data now goes to one chosen pin. The runtime LED count stands.
 
 ## Context
 
