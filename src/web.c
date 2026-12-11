@@ -42,6 +42,8 @@ LOG_MODULE_REGISTER(web, LOG_LEVEL_INF);
 /* Per-boot token in the form: another site cannot read it, so it cannot post a
  * working form with the browser's stored login (CSRF). */
 static char csrf[33];
+/* Random per boot, served open at /alive: the saved page sees the restart end. */
+static char boot_id[17];
 
 static char admin_pass[64];
 static char api_token[33]; /* 32 hex characters, "" = API off */
@@ -410,15 +412,40 @@ static void render_form(const char *msg)
 	    csrf);
 }
 
-static void render_saved(void)
+/*
+ * After a save: on the home network the page asks /alive every 2 s until the
+ * boot ID changes, then goes back to the form; after 30 s it says it takes
+ * long, after 90 s to check the device. On the setup AP the phone loses the
+ * device to the home network, so there it only says where to look.
+ */
+static void render_saved(bool setup)
 {
 	page_len = 0;
 	out_head("zled · saved");
 	out("<header><div class=w><h1>Saved</h1><p>Restarting…</p></div></header><div class=w>"
-	    "<div class=c><p>The device restarts and joins your network. Then open "
-	    "<b>http://zled-%s.local/</b> (or its address from your router), user "
-	    "\"" ADMIN_USER "\".</p></div></div></body></html>",
-	    app_device_id());
+	    "<div class=c>");
+	if (setup) {
+		out("<p>The device restarts and joins your network. Then open "
+		    "<b>http://zled-%s.local/</b> (or its address from your router), user "
+		    "\"" ADMIN_USER "\".</p></div></div></body></html>",
+		    app_device_id());
+		return;
+	}
+	out("<p id=st>The device restarts; this page returns to the settings when it is "
+	    "back.</p><p id=nt class=m hidden></p></div></div>"
+	    "<script>var b='%s',t0=Date.now(),n=document.getElementById('nt');"
+	    "function say(m,bad){n.textContent=m;n.className=bad?'m':'m ok';n.hidden=false}"
+	    "function next(){var s=(Date.now()-t0)/1000;"
+	    "if(s>90)say('No answer for over a minute and a half. Check the device: power, "
+	    "Wi-Fi signal and the settings just saved. With a wrong Wi-Fi network it opens its "
+	    "setup access point zled-%s.',1);"
+	    "else if(s>30)say('Taking longer than usual: the device is joining Wi-Fi.',0);"
+	    "setTimeout(poll,2000)}"
+	    "function poll(){fetch('/alive',{cache:'no-store',signal:AbortSignal.timeout(3000)})"
+	    ".then(function(r){return r.text()}).then(function(x){"
+	    "if(x.trim()&&x.trim()!=b)location.href='/';else next()}).catch(next)}"
+	    "setTimeout(poll,3000)</script></body></html>",
+	    boot_id, app_device_id() + strlen(app_device_id()) - 6);
 }
 
 static void render_token(void)
@@ -934,7 +961,7 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 		return 0;
 	}
 	LOG_INF("configuration saved from the web page, restarting");
-	render_saved();
+	render_saved(provision_active() && from_setup_ap(client));
 	send_page(rsp, HTTP_200_OK);
 	k_work_reschedule(&reboot_work, K_SECONDS(2));
 	return 0;
@@ -1055,6 +1082,21 @@ static int api_light_cb(struct http_client_ctx *client, enum http_transaction_st
 	return 0;
 }
 
+static int alive_cb(struct http_client_ctx *client, enum http_transaction_status status,
+		    const struct http_request_ctx *req, struct http_response_ctx *rsp, void *ud)
+{
+	if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+		return 0;
+	}
+	rsp->status = HTTP_200_OK;
+	rsp->headers = api_hdr; /* no-store */
+	rsp->header_count = 1;
+	rsp->body = boot_id;
+	rsp->body_len = strlen(boot_id);
+	rsp->final_chunk = true;
+	return 0;
+}
+
 /* Anything else: in setup mode send phones' connectivity checks to the page. */
 static int other_cb(struct http_client_ctx *client, enum http_transaction_status status,
 		    const struct http_request_ctx *req, struct http_response_ctx *rsp, void *ud)
@@ -1094,6 +1136,12 @@ static struct http_resource_detail_dynamic api_light_detail = {
 		   .content_type = "application/json"},
 	.cb = api_light_cb,
 };
+static struct http_resource_detail_dynamic alive_detail = {
+	.common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+		   .bitmask_of_supported_http_methods = BIT(HTTP_GET),
+		   .content_type = "text/plain"},
+	.cb = alive_cb,
+};
 static struct http_resource_detail_dynamic other_detail = {
 	.common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC,
 		   .bitmask_of_supported_http_methods = BIT(HTTP_GET) | BIT(HTTP_POST) |
@@ -1107,6 +1155,7 @@ HTTP_SERVICE_DEFINE(zled_http, NULL, &http_port, 2, 2, NULL, &other_detail.commo
 HTTP_RESOURCE_DEFINE(form_res, zled_http, "/", &form_detail);
 HTTP_RESOURCE_DEFINE(save_res, zled_http, "/save", &save_detail);
 HTTP_RESOURCE_DEFINE(api_light_res, zled_http, "/api/light", &api_light_detail);
+HTTP_RESOURCE_DEFINE(alive_res, zled_http, "/alive", &alive_detail);
 
 int web_start(void)
 {
@@ -1120,6 +1169,7 @@ int web_start(void)
 		LOG_ERR("no random token (%d): saving is off", rc);
 		csrf[0] = '\0'; /* the save check refuses an empty token */
 	}
+	snprintf(boot_id, sizeof(boot_id), "%08x%08x", sys_rand32_get(), k_cycle_get_32());
 	rc = http_server_start();
 
 	if (rc) {

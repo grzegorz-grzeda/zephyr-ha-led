@@ -8,7 +8,6 @@
 
 /* Longest strip the firmware drives (devicetree chain-length). */
 #define LED_COUNT_MAX 300
-#define LED_PIN_UNSET 0xFF
 /* Effect speed in percent of normal. */
 #define LED_SPEED_MIN 10
 #define LED_SPEED_MAX 400
@@ -28,8 +27,7 @@ struct app_config {
 	char discovery_prefix[32];
 	uint8_t led_max_pct; /* 1-100, caps the physical output */
 	uint16_t led_count;  /* LEDs in use, 1..LED_COUNT_MAX */
-	uint8_t led_pin;     /* GPIO with the LED data, one of led_pins(); LED_PIN_UNSET
-			      * until settings give one (led_init picks then) */
+	uint8_t led_pin;     /* GPIO with the LED data, one of led_pins() */
 	uint16_t led_fade_ms; /* fade when a command gives no transition */
 	uint16_t led_speed;   /* effect speed, LED_SPEED_MIN..MAX % */
 	bool led_reverse;     /* effects run from the other end */

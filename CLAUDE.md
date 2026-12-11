@@ -42,6 +42,7 @@ Zephyr app for the MuseLab nanoESP32-C6 (ESP32-C6, 8 MB flash), MCUboot (swap us
 - `wifi.c` auto-connect from stored credentials; with none, `provision.c` opens the open setup AP + DHCP + catch-all DNS.
 - `web.c` configuration page (Zephyr HTTP server, port 80): open to setup-AP clients, HTTP Basic `admin` otherwise; CSRF token + Origin check, login pause. `/api/light` HTTP API with a bearer token (`app/api_token`, made on the Access tab or `web token new`). Header values need `CONFIG_HTTP_SERVER_MAX_HEADER_LEN` (128); longer ones are dropped silently.
 - `mqtt_ha.c` MQTT 3.1.1 + Home Assistant discovery (light, switches, numbers, sensors, update, button); confirms a new image after the first broker connection (`health.c`).
+- `smp_settings.c` SMP settings group behind an access hook: write only, allow-listed non-secret `app/` keys, stored at once (`scripts/smp_setting.py`). Never add the SMP shell group: SMP is unauthenticated.
 - `fota.c` HTTP download into slot 1, header version check; `health.c` task watchdog; `diag.c` reset cause and link data.
 
 More: `docs/README.md` (index), `docs/architecture/overview.md`, `docs/agents/development.md`. User docs: `README.md`.

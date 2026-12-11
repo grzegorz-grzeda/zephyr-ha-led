@@ -29,6 +29,7 @@ Built in two days (2026-12-07 and 08) in short verified steps, each released as 
 | 0.15.0 | SNTP wall clock with POSIX time zones |
 | 0.16.0 | Progress effect, HTTP API with a token, page layout |
 | 0.17.0 | LED data on one pin chosen at runtime (ADR-0006) |
+| 0.18.0 | settings over SMP (write only, no secrets), restart watch on the saved page |
 
 ## Conventions
 

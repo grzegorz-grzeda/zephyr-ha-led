@@ -22,6 +22,7 @@ target_sources(app PRIVATE
 	src/tz.c
 	src/progress.c
 	src/light_json.c
+	src/smp_settings.c
 )
 
 # HTTP server resources live in an iterable section per service.

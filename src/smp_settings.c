@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * Settings over SMP (MCUmgr settings group), for a board without USB: write
+ * only, and only keys that hold no secret and cannot lock the owner out. Each
+ * write is stored at once; it applies at the next boot (`smpmgr os reset`).
+ * Reads, deletes, loads, saves and commits are refused, so no password, token
+ * or Wi-Fi network leaves the device. SMP is unauthenticated: anyone on the
+ * LAN who can reach it can already upload an image (ISSUE-0005).
+ */
+#include <stdlib.h>
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/init.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
+#include <zephyr/mgmt/mcumgr/mgmt/mgmt_defines.h>
+#include <zephyr/mgmt/mcumgr/grp/settings_mgmt/settings_mgmt_callbacks.h>
+#include <zephyr/settings/settings.h>
+
+#include "app.h"
+
+LOG_MODULE_REGISTER(smp_settings, LOG_LEVEL_INF);
+
+#define VAL_MAX 128
+
+static const char *const writable[] = {
+	"host", "port", "user", "prefix", "discovery", "max_bri", "fade_ms", "led_count",
+	"led_pin", "fx_speed", "fx_reverse", "th_interval", "t_offset", "h_offset", "led_boot",
+	"fw_url", "ntp", "tz",
+};
+
+/* "relay<n>_boot" or "relay<n>_auto", n = 1..9 */
+static bool relay_key(const char *k)
+{
+	return !strncmp(k, "relay", 5) && k[5] >= '1' && k[5] <= '9' &&
+	       (!strcmp(k + 6, "_boot") || !strcmp(k + 6, "_auto"));
+}
+
+/* NULL when `key` (without "app/") may take `val`, else why not. */
+static const char *check(const char *key, const char *val)
+{
+	bool ok = relay_key(key);
+
+	for (size_t i = 0; !ok && i < ARRAY_SIZE(writable); i++) {
+		ok = !strcmp(key, writable[i]);
+	}
+	if (!ok) {
+		return "not writable over SMP";
+	}
+	if (!strcmp(key, "led_pin") && !led_pin_valid(atoi(val))) {
+		return "not a LED data pin";
+	}
+	if (!strcmp(key, "tz") && !clock_tz_valid(val)) {
+		return "not a POSIX TZ string";
+	}
+	return NULL;
+}
+
+static enum mgmt_cb_return access_cb(uint32_t event, enum mgmt_cb_return prev_status,
+				     int32_t *rc, uint16_t *group, bool *abort_more, void *data,
+				     size_t data_size)
+{
+	const struct settings_mgmt_access *a = data;
+	char val[VAL_MAX + 1];
+	const char *why = "only writes";
+
+	if (a->access == SETTINGS_ACCESS_WRITE && a->name && !strncmp(a->name, "app/", 4)) {
+		size_t len = *a->val_length;
+
+		why = "value too long";
+		if (len <= VAL_MAX) {
+			memcpy(val, a->val, len);
+			val[len] = '\0';
+			why = check(a->name + 4, val);
+		}
+		/* Stored like `settings write string`: the characters, no NUL. */
+		if (!why && settings_save_one(a->name, val, len)) {
+			why = "storing failed";
+		}
+		if (!why) {
+			LOG_INF("%s set over SMP; applies after a restart", a->name);
+			return MGMT_CB_OK;
+		}
+	} else if (a->access == SETTINGS_ACCESS_WRITE) {
+		why = "not writable over SMP";
+	}
+	LOG_WRN("SMP settings refused (%s): %s", a->name ? a->name : "-", why);
+	*rc = MGMT_ERR_EACCESSDENIED;
+	return MGMT_CB_ERROR_RC;
+}
+
+static struct mgmt_callback cb = {
+	.callback = access_cb,
+	.event_id = MGMT_EVT_OP_SETTINGS_MGMT_ACCESS,
+};
+
+static int smp_settings_init(void)
+{
+	mgmt_callback_register(&cb);
+	return 0;
+}
+
+SYS_INIT(smp_settings_init, APPLICATION, 99);

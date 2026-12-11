@@ -5,6 +5,22 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-11
+
+### Added
+
+- Settings over SMP (MCUmgr settings group): writes of non-secret `app/` keys only,
+  stored at once, applied after a restart; reads, passwords, the API token and Wi-Fi are
+  refused. `scripts/smp_setting.py IP KEY VALUE [--reset]`.
+- After Save and restart the page polls `/alive` (random ID per boot) every 2 s and goes
+  back to the settings once the device is up; a note after 30 s, a warning to check the
+  device after 90 s.
+
+### Removed
+
+- The one-time GPIO22 migration of 0.17.0 (both boards carry `app/led_pin`): without the
+  setting the data pin is GPIO8, the board's LED.
+
 ## [0.17.0] - 2026-12-11
 
 ### Added

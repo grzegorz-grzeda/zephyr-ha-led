@@ -91,7 +91,10 @@ On your network the same page is at `http://zled-<mac>.local/` (or the device's 
 user `admin` and the admin password. Tabs: Status (network, signal, uptime, last reset,
 time), Wi-Fi, MQTT, Light, Relays, Sensor, Time, Firmware, Access. It shows every setting below; passwords are never
 shown, an empty password field keeps the stored one. Saving checks all values first,
-stores them and restarts the device.
+stores them and restarts the device. The page then asks the device every 2 s whether it
+is back (`/alive`, a random ID per boot, open) and returns to the settings when it is;
+after 30 s it says the restart takes long, after 90 s to check the device (power, Wi-Fi,
+the saved settings; with a wrong network it opens its setup access point).
 
 The page is off until an admin password exists: set one in setup mode or in the shell with
 `web pass <password>`. `web token [new|off]` manages the HTTP API token. `web setup` opens the setup access point without erasing anything.
@@ -442,6 +445,22 @@ MCUboot swaps to the new image (about 25 s before the app starts). The app confi
 it has connected to the MQTT broker. If it doesn't within 5 minutes, or crashes before, it
 reboots and MCUboot goes back to the old one. The old image keeps the saved settings.
 
+## Settings over SMP
+
+A board without USB takes settings over SMP too, write only and only keys that hold no
+secret: `host`, `port`, `user`, `prefix`, `discovery`, `max_bri`, `fade_ms`, `led_count`,
+`led_pin`, `fx_speed`, `fx_reverse`, `th_interval`, `t_offset`, `h_offset`, `led_boot`,
+`relay<n>_boot`, `relay<n>_auto`, `fw_url`, `ntp`, `tz`. Passwords, the API token, Wi-Fi
+and every read are refused, so nothing secret leaves the device. A write is stored at
+once and applies after a restart:
+
+```sh
+scripts/smp_setting.py 10.0.20.49 led_pin 22 --reset
+```
+
+SMP has no authentication (ISSUE-0005): anyone who can reach it can already upload an
+image, so this adds no new access, only an easier one.
+
 ## Pins (nanoESP32-C6)
 
 | GPIO | Use |
@@ -475,9 +494,6 @@ The choices are GPIO8 (board LED), 22 (strip connector), 0, 1, 2, 3, 10, 11 and 
 strapping, I2C, USB, UART, relay or flash pins. Only the chosen pin gets the data; the
 board's LED stays dark with a strip on another pin. On a change, the LEDs on the old pin
 get a black frame first (WS2812s keep their last color).
-
-Up to 0.16 the data went to GPIO8 and GPIO22 together. A device updated from then with
-more than one LED set stores GPIO22 once at its first boot, so its strip keeps working.
 
 Effects spread over the set length; pixels
 past it stay dark. Up to 300 LEDs (`chain-length` in

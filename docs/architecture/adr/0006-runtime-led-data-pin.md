@@ -18,7 +18,7 @@ ADR-0005 mirrored the WS2812 data to GPIO8 (board LED) and GPIO22 (strip). The b
 
 ## Decision
 
-Devicetree routes the I2S data to GPIO8 only. At boot, and on a change, `led.c` moves it through the GPIO matrix (`pinctrl_configure_pins`) to `app/led_pin`, one of 8, 22, 0, 1, 2, 3, 10, 11, 23 (no strapping, I2C, USB, UART, relay or flash pins). Before the move it sends a black frame, because WS2812s keep their last color, then drives the old pin low. A device without `app/led_pin` and with more than one LED stores 22 once (it had a strip on 22 under ADR-0005); otherwise the default is 8.
+Devicetree routes the I2S data to GPIO8 only. At boot, and on a change, `led.c` moves it through the GPIO matrix (`pinctrl_configure_pins`) to `app/led_pin`, one of 8, 22, 0, 1, 2, 3, 10, 11, 23 (no strapping, I2C, USB, UART, relay or flash pins). Before the move it sends a black frame, because WS2812s keep their last color, then drives the old pin low. Without `app/led_pin` the pin is 8. (0.17.0 stored 22 once on devices with more than one LED; removed in 0.18.0 after both boards had it.)
 
 ## Consequences
 

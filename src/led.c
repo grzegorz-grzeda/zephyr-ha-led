@@ -693,18 +693,6 @@ int led_init(void)
 		return -ENODEV;
 	}
 	rng = sys_rand32_get() | 1;
-	if (app_cfg.led_pin == LED_PIN_UNSET) {
-		/* Up to 0.16 the data went to GPIO8 and GPIO22: a strip set up then
-		 * (more than one LED) is on 22, so store that once. */
-		if (app_cfg.led_count > 1) {
-			app_cfg.led_pin = 22;
-			settings_save_one("app/led_pin", "22", 2);
-			LOG_INF("strip of %u LEDs from before: data pin set to GPIO22",
-				app_cfg.led_count);
-		} else {
-			app_cfg.led_pin = CONFIG_APP_LED_PIN;
-		}
-	}
 	route(app_cfg.led_pin);
 
 	/* Start dark, then fade to the boot state (policy app/led_boot). */
