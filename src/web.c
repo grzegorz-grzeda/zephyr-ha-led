@@ -955,8 +955,10 @@ static int save_cb(struct http_client_ctx *client, enum http_transaction_status 
 	const char *act = field("act");
 
 	if (act && (!strcmp(act, "token_new") || !strcmp(act, "token_off"))) {
+		bool make = act[6] == 'n'; /* before the wipe: act points into body */
+
 		memset(body, 0, sizeof(body));
-		if (token_action(act[6] == 'n')) {
+		if (token_action(make)) {
 			render_form("Storing the token failed");
 			send_page(rsp, HTTP_500_INTERNAL_SERVER_ERROR);
 		} else {

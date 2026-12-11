@@ -5,6 +5,13 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-11
+
+### Fixed
+
+- **New token** on the Access tab turned the API off instead of making a token: the
+  button's value was read after the form buffer was wiped.
+
 ### Added
 
 - `scripts/zled-test.sh [host]`: tries the HTTP API with the token from `ZLED_TOKEN`.
