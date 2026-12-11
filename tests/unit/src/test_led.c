@@ -146,3 +146,33 @@ ZTEST(led, test_progress_pixels)
 }
 
 ZTEST_SUITE(led, NULL, NULL, NULL, NULL, NULL);
+
+ZTEST(led, test_flash)
+{
+	zassert_equal(fx_flash_parse("short"), FX_FLASH_SHORT_MS);
+	zassert_equal(fx_flash_parse("long"), FX_FLASH_LONG_MS);
+	zassert_equal(fx_flash_parse("Short"), -EINVAL);
+	zassert_equal(fx_flash_parse(""), -EINVAL);
+	zassert_equal(fx_flash_parse("shortx"), -EINVAL);
+
+	zassert_equal(fx_flash_lit(0, 2000), 1, "starts lit");
+	zassert_equal(fx_flash_lit(FX_FLASH_HALF_MS - 1, 2000), 1);
+	zassert_equal(fx_flash_lit(FX_FLASH_HALF_MS, 2000), 0);
+	zassert_equal(fx_flash_lit(2 * FX_FLASH_HALF_MS, 2000), 1);
+	zassert_equal(fx_flash_lit(1999, 2000), 0);
+	zassert_equal(fx_flash_lit(2000, 2000), -1, "over at its length");
+	zassert_equal(fx_flash_lit(UINT32_MAX, 2000), -1);
+	zassert_equal(fx_flash_lit(0, 0), -1, "a zero flash is over at once");
+	/* 2 s blinks twice, 10 s ten times */
+	for (uint32_t ms = FX_FLASH_SHORT_MS; ms <= FX_FLASH_LONG_MS; ms += 8000) {
+		int lit = 0, last = 0;
+
+		for (uint32_t t = 0; fx_flash_lit(t, ms) >= 0; t += 10) {
+			int now = fx_flash_lit(t, ms);
+
+			lit += now && !last;
+			last = now;
+		}
+		zassert_equal(lit, ms / 1000, "%u ms: %d blinks", ms, lit);
+	}
+}

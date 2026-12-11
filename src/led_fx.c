@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Effect engine of led.c (see led_fx.h). */
+#include <errno.h>
 #include <string.h>
 #include <zephyr/sys/util.h>
 
@@ -440,4 +441,23 @@ uint8_t fx_out(uint8_t c, uint8_t level, uint8_t bri, uint8_t max_pct)
 
 	/* Rounded, and lit stays lit: a low cap must not turn dim levels off. */
 	return duty ? (uint8_t)MAX((duty + 50U) / 100U, 1U) : 0;
+}
+
+int fx_flash_parse(const char *s)
+{
+	if (!strcmp(s, "short")) {
+		return FX_FLASH_SHORT_MS;
+	}
+	if (!strcmp(s, "long")) {
+		return FX_FLASH_LONG_MS;
+	}
+	return -EINVAL;
+}
+
+int fx_flash_lit(uint32_t elapsed, uint32_t ms)
+{
+	if (elapsed >= ms) {
+		return -1;
+	}
+	return (elapsed / FX_FLASH_HALF_MS) % 2 == 0;
 }

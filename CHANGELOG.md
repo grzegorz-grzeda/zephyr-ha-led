@@ -5,6 +5,19 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+### Added
+
+- Home Assistant: `flash` (`short` 2 s, `long` 10 s) blinks the command's color, then
+  the light shows as before; also in the HTTP API and the shell (`led flash`).
+- Home Assistant entities in the device's configuration: **Power-on behavior** (select:
+  `off`, `on`, `last`), **Maximum output** (number, 1-100 %), **Identify** (button, blinks
+  white for 2 s).
+
+### Changed
+
+- `mqtt_ha_fx_changed()` is now `mqtt_ha_settings_changed()`: it also republishes the
+  power-on policy and the output cap.
+
 ## [0.19.2] - 2026-12-11
 
 ### Added

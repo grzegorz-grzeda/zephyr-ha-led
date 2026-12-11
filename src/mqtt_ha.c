@@ -12,6 +12,9 @@
  *   <prefix>/<id>/relay/<n>/auto/set  new auto-off from HA
  *   <prefix>/<id>/fx/speed     effect speed in % (retained), .../fx/speed/set from HA
  *   <prefix>/<id>/fx/reverse   ON/OFF effects run backwards (retained), .../set from HA
+ *   <prefix>/<id>/boot        light at power-on: off, on or last (retained), .../set from HA
+ *   <prefix>/<id>/max         output cap in % (retained), .../set from HA
+ *   <prefix>/<id>/identify    PRESS from HA: blink white for 2 s
  *   <prefix>/<id>/climate      {"temperature":21.4,"humidity":45.2} (retained), with an SHT3x
  *   <prefix>/<id>/version  {"installed_version":..,"in_progress":..} (retained)
  *   <prefix>/<id>/update/install  "install" from HA: HTTP FOTA from app/fw_url
@@ -28,6 +31,9 @@
  *   <discovery>/number/zled_<id>_fx_speed/config      effect speed (retained)
  *   <discovery>/switch/zled_<id>_fx_reverse/config    effect direction (retained)
  *   <discovery>/number/zled_<id>_progress/config      progress slider (retained)
+ *   <discovery>/select/zled_<id>_boot/config          power-on policy (retained)
+ *   <discovery>/number/zled_<id>_max/config           output cap (retained)
+ *   <discovery>/button/zled_<id>_identify/config      identify (retained)
  *   <discovery>/sensor/zled_<id>_{temperature,humidity}/config  with an SHT3x (retained)
  *   <discovery>/update/zled_<id>/config           firmware version (retained)
  *   <discovery>/button/zled_<id>_restart/config   restart (retained)
@@ -47,6 +53,7 @@
 #include <zephyr/task_wdt/task_wdt.h>
 
 #include "app.h"
+#include "led_fx.h"
 #include "progress.h"
 
 LOG_MODULE_REGISTER(mqtt_ha, LOG_LEVEL_INF);
@@ -72,6 +79,7 @@ static char t_version[96], t_restart[96], t_install[96];
 static char t_climate[96];
 static char t_speed[96], t_speed_set[104], t_reverse[96], t_reverse_set[104];
 static char t_progress_set[104];
+static char t_boot[96], t_boot_set[104], t_max[96], t_max_set[104], t_identify[96];
 static int wdt_ch = -1;
 static char payload[1152];
 
@@ -80,7 +88,7 @@ static atomic_t online;
 static atomic_t state_dirty;
 static atomic_t relay_dirty; /* bit per relay */
 static atomic_t relay_auto_dirty; /* bit per relay */
-static atomic_t fx_dirty;
+static atomic_t settings_dirty;
 static atomic_t climate_dirty;
 static atomic_t fota_pct = ATOMIC_INIT(-1);
 static atomic_t version_dirty;
@@ -244,14 +252,17 @@ static int publish_relay_auto_discovery(int idx)
 	return publish(topic, payload, true);
 }
 
-static int publish_fx(void)
+static int publish_settings(void)
 {
 	char val[8];
 
 	snprintf(val, sizeof(val), "%u", app_cfg.led_speed);
 	int rc = publish(t_speed, val, true);
 
-	return rc ?: publish(t_reverse, app_cfg.led_reverse ? "ON" : "OFF", true);
+	rc = rc ?: publish(t_reverse, app_cfg.led_reverse ? "ON" : "OFF", true);
+	rc = rc ?: publish(t_boot, boot_policy_name(app_cfg.led_boot), true);
+	snprintf(val, sizeof(val), "%u", app_cfg.led_max_pct);
+	return rc ?: publish(t_max, val, true);
 }
 
 static int publish_fx_discovery(void)
@@ -280,6 +291,48 @@ static int publish_fx_discovery(void)
 		 "\"availability_topic\":\"%s\","
 		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
 		 id, t_reverse_set, t_reverse, t_status, id);
+	return rc ?: publish(topic, payload, true);
+}
+
+/* Power-on policy (select), output cap (number) and Identify (button). */
+static int publish_settings_discovery(void)
+{
+	const char *id = app_device_id();
+	char topic[128];
+
+	snprintf(topic, sizeof(topic), "%s/select/zled_%s_boot/config",
+		 app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Power-on behavior\",\"unique_id\":\"zled_%s_boot\","
+		 "\"entity_category\":\"config\",\"icon\":\"mdi:power-settings\","
+		 "\"options\":[\"%s\",\"%s\",\"%s\"],"
+		 "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, boot_policy_name(BOOT_OFF), boot_policy_name(BOOT_ON),
+		 boot_policy_name(BOOT_LAST), t_boot_set, t_boot, t_status, id);
+	int rc = publish(topic, payload, true);
+
+	snprintf(topic, sizeof(topic), "%s/number/zled_%s_max/config",
+		 app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Maximum output\",\"unique_id\":\"zled_%s_max\","
+		 "\"entity_category\":\"config\",\"icon\":\"mdi:brightness-percent\","
+		 "\"min\":1,\"max\":100,\"step\":1,\"unit_of_measurement\":\"%%\","
+		 "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
+		 "\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, t_max_set, t_max, t_status, id);
+	rc = rc ?: publish(topic, payload, true);
+
+	snprintf(topic, sizeof(topic), "%s/button/zled_%s_identify/config",
+		 app_cfg.discovery_prefix, id);
+	snprintf(payload, sizeof(payload),
+		 "{\"name\":\"Identify\",\"unique_id\":\"zled_%s_identify\","
+		 "\"entity_category\":\"config\",\"device_class\":\"identify\","
+		 "\"command_topic\":\"%s\",\"availability_topic\":\"%s\","
+		 "\"device\":{\"identifiers\":[\"zled_%s\"]}}",
+		 id, t_identify, t_status, id);
 	return rc ?: publish(topic, payload, true);
 }
 
@@ -436,6 +489,20 @@ static void handle_progress(const char *buf)
 	handle_command(cmd, strlen(cmd));
 }
 
+static bool is_topic(const struct mqtt_utf8 *t, const char *want)
+{
+	return t->size == strlen(want) && !memcmp(t->utf8, want, t->size);
+}
+
+/* "42" or "42.0" (HA sends floats) → 0, else -EINVAL */
+static int whole_number(const char *buf, unsigned long *out)
+{
+	char *end;
+
+	*out = strtoul(buf, &end, 10);
+	return end != buf && (*end == '\0' || *end == '.') ? 0 : -EINVAL;
+}
+
 static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p)
 {
 	static char buf[256];
@@ -457,6 +524,9 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 	bool progress = p->message.topic.topic.size == strlen(t_progress_set) &&
 			!memcmp(p->message.topic.topic.utf8, t_progress_set,
 				strlen(t_progress_set));
+	bool boot = is_topic(&p->message.topic.topic, t_boot_set);
+	bool max = is_topic(&p->message.topic.topic, t_max_set);
+	bool identify = is_topic(&p->message.topic.topic, t_identify);
 
 	/* Always drain the payload; keep it only if it fits. */
 	for (uint32_t left = len; left > 0;) {
@@ -497,6 +567,23 @@ static void on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p
 		}
 	} else if (progress) {
 		handle_progress(buf);
+	} else if (boot) {
+		int pol = boot_policy_parse(buf);
+
+		if (pol < 0 || led_set_boot((uint8_t)pol)) {
+			LOG_WRN("bad power-on policy");
+		}
+	} else if (max) {
+		unsigned long pct;
+
+		if (whole_number(buf, &pct) == 0) {
+			led_set_max_pct((uint8_t)CLAMP(pct, 1, 100));
+		}
+	} else if (identify && !strcmp(buf, "PRESS")) {
+		struct led_state white = {.brightness = 255, .r = 255, .g = 255, .b = 255};
+
+		LOG_INF("identify");
+		led_flash(&white, FX_FLASH_SHORT_MS);
 	} else if (reverse) {
 		if (!strcmp(buf, "ON") || !strcmp(buf, "OFF")) {
 			led_set_reverse(buf[1] == 'N');
@@ -597,6 +684,9 @@ static int on_connected(void)
 		{.topic = utf8(t_speed_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_reverse_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 		{.topic = utf8(t_progress_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_boot_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_max_set), .qos = MQTT_QOS_0_AT_MOST_ONCE},
+		{.topic = utf8(t_identify), .qos = MQTT_QOS_0_AT_MOST_ONCE},
 	};
 	struct mqtt_subscription_list list = {
 		.list = subs, .list_count = ARRAY_SIZE(subs), .message_id = 1};
@@ -610,6 +700,7 @@ static int on_connected(void)
 	rc = rc ?: publish_update_discovery();
 	rc = rc ?: publish_fx_discovery();
 	rc = rc ?: publish_progress_discovery();
+	rc = rc ?: publish_settings_discovery();
 	rc = rc ?: publish_climate_discovery();
 	for (int i = 0; rc == 0 && i < ARRAY_SIZE(sensors); i++) {
 		rc = publish_sensor_discovery(i);
@@ -618,8 +709,8 @@ static int on_connected(void)
 	rc = rc ?: publish_diag();
 	rc = rc ?: publish_version();
 	rc = rc ?: publish_state();
-	rc = rc ?: publish_fx();
-	atomic_clear(&fx_dirty);
+	rc = rc ?: publish_settings();
+	atomic_clear(&settings_dirty);
 	atomic_clear(&climate_dirty);
 	rc = rc ?: publish_climate();
 	for (int i = 0; rc == 0 && i < relay_count(); i++) {
@@ -672,8 +763,8 @@ static void session(void)
 		if (rc == 0 && ready && atomic_cas(&state_dirty, 1, 0)) {
 			rc = publish_state();
 		}
-		if (rc == 0 && ready && atomic_cas(&fx_dirty, 1, 0)) {
-			rc = publish_fx();
+		if (rc == 0 && ready && atomic_cas(&settings_dirty, 1, 0)) {
+			rc = publish_settings();
 		}
 		if (rc == 0 && ready && atomic_cas(&climate_dirty, 1, 0)) {
 			rc = publish_climate();
@@ -720,6 +811,11 @@ static void mqtt_thread(void)
 	snprintf(t_reverse, sizeof(t_reverse), "%s/fx/reverse", t_base);
 	snprintf(t_reverse_set, sizeof(t_reverse_set), "%s/set", t_reverse);
 	snprintf(t_progress_set, sizeof(t_progress_set), "%s/progress/set", t_base);
+	snprintf(t_boot, sizeof(t_boot), "%s/boot", t_base);
+	snprintf(t_boot_set, sizeof(t_boot_set), "%s/set", t_boot);
+	snprintf(t_max, sizeof(t_max), "%s/max", t_base);
+	snprintf(t_max_set, sizeof(t_max_set), "%s/set", t_max);
+	snprintf(t_identify, sizeof(t_identify), "%s/identify", t_base);
 	wdt_ch = health_wdt_add(WDT_MS, "mqtt");
 	snprintf(t_config, sizeof(t_config), "%s/light/zled_%s/config",
 		 app_cfg.discovery_prefix, id);
@@ -789,9 +885,9 @@ void mqtt_ha_start(void)
 	k_thread_start(mqtt_tid);
 }
 
-void mqtt_ha_fx_changed(void)
+void mqtt_ha_settings_changed(void)
 {
-	atomic_set(&fx_dirty, 1);
+	atomic_set(&settings_dirty, 1);
 }
 
 void mqtt_ha_climate_changed(void)

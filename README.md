@@ -16,7 +16,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
 | Names | DNS from DHCP, `.local` via mDNS resolver; device answers as `zled-<mac>.local` |
 | MQTT | Zephyr MQTT 3.1.1, broker host/port/user/password/topics in settings |
-| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, Progress slider, availability (LWT), diagnostic sensors |
+| Home Assistant | MQTT discovery, JSON-schema light, RGB + brightness, effects, transitions, flash, Progress slider, power-on behavior, maximum output, Identify, availability (LWT), diagnostic sensors |
 | HTTP API | `GET`/`POST /api/light` with a bearer token made on the page: the light from scripts (progress bars, pass/fail colors), mirrored to HA |
 | State | Light and relay state survive reboots, power cuts and FOTA; boot policy off / on / last per output |
 | Button | BOOT (GPIO9): short press toggles the light, 10 s hold = factory reset |
@@ -167,7 +167,8 @@ The light and the relays are saved a few seconds after each change (`state/light
 
 Defaults: light `last`, relays `off` (never switch a mains load on by surprise).
 A relay restored on at boot starts its auto-off timer again.
-`led boot` shows it, `led boot off` sets and stores it; `relay boot` lists all,
+`led boot` shows it, `led boot off` sets and stores it (in HA: **Power-on behavior**, in
+the device's configuration); `relay boot` lists all,
 `relay boot 2 last` sets relay 2. The light fades in at boot with the default fade.
 
 ### Relay timers
@@ -338,6 +339,18 @@ it (UI clicks, shell commands without `[ms]`) the default fade applies: `app/fad
 `led fade` shows it, `led fade 1000` sets and stores it, `led fade 0` turns it off.
 An explicit `transition: 0` is always instant.
 
+`flash: short` (2 s) or `flash: long` (10 s) blinks the command's color and brightness
+(white if none), twice a second, then the light shows as before: a flash changes nothing,
+the rest of that command is not applied, and any other command ends it early. HA's
+**Identify** button blinks white for 2 s; in the shell `led flash [short|long]` blinks
+the light's own color.
+
+```yaml
+action: light.turn_on
+target: {entity_id: light.zled_404cca57c89c}
+data: {flash: long, rgb_color: [255, 0, 0]}
+```
+
 Colors fade through HSV, the short way round the hue wheel: red → blue passes magenta,
 red → green passes yellow, no dark or muddy middle. Brightness fades linearly in perceived
 level; gamma correction (2.2) turns it into LED duty, so dimming looks even.
@@ -353,7 +366,8 @@ data: {rgb_color: [255, 80, 0], transition: 3}
 `app/max_bri` (1-100 %) caps the physical LED output, e.g. to limit a strip's current. It
 applies after gamma correction, so 40 % means 40 % of the full-white current.
 Home Assistant still sees and sends the full 0-255 brightness; the cap is applied on top.
-`led max` shows it, `led max 40` sets and stores it and applies it at once.
+`led max` shows it, `led max 40` sets and stores it and applies it at once; in HA it is
+**Maximum output** (device configuration).
 Because the eye is not linear, a 30 % cap still looks like about half of full brightness;
 HA's 100 % then gives 30 % of the current. A lit LED never rounds down to dark.
 
@@ -366,7 +380,7 @@ HA's 100 % then gives 30 % of the current. A lit LED never rounds down to dark.
 | `homeassistant/light/zled_<id>/config` | out, retained | HA discovery |
 | `zled/<id>/status` | out, retained, LWT | `online` / `offline` |
 | `zled/<id>/state` | out, retained | `{"state":"ON","color_mode":"rgb","brightness":255,"color":{"r":255,"g":0,"b":0},"effect":"None","progress":0}` |
-| `zled/<id>/set` | in | same JSON, any subset of fields, plus `"transition":1.5`; `"state"` also `TOGGLE` |
+| `zled/<id>/set` | in | same JSON, any subset of fields, plus `"transition":1.5` and `"flash":"short"`/`"long"`; `"state"` also `TOGGLE` |
 | `homeassistant/number/zled_<id>_progress/config` | out, retained | HA discovery (Progress slider, value from `state`) |
 | `zled/<id>/progress/set` | in | `0`-`100`: the Progress effect at that value |
 | `homeassistant/switch/zled_<id>_relay<n>/config` | out, retained | HA discovery, n = 1..4 |
@@ -384,6 +398,14 @@ HA's 100 % then gives 30 % of the current. A lit LED never rounds down to dark.
 | `homeassistant/switch/zled_<id>_fx_reverse/config` | out, retained | HA discovery |
 | `zled/<id>/fx/reverse` | out, retained | `ON` / `OFF` |
 | `zled/<id>/fx/reverse/set` | in | `ON` / `OFF` |
+| `homeassistant/select/zled_<id>_boot/config` | out, retained | HA discovery |
+| `zled/<id>/boot` | out, retained | light at power-on: `off` / `on` / `last` |
+| `zled/<id>/boot/set` | in | `off` / `on` / `last` |
+| `homeassistant/number/zled_<id>_max/config` | out, retained | HA discovery |
+| `zled/<id>/max` | out, retained | output cap in %, `1`-`100` |
+| `zled/<id>/max/set` | in | percent |
+| `homeassistant/button/zled_<id>_identify/config` | out, retained | HA discovery |
+| `zled/<id>/identify` | in | `PRESS`: blink white for 2 s |
 | `homeassistant/sensor/zled_<id>_{temperature,humidity}/config` | out, retained | HA discovery, only with an SHT3x |
 | `zled/<id>/climate` | out, retained | `{"temperature":21.4,"humidity":45.2}`, every read interval |
 | `zled/<id>/update/install` | in | `install`: HTTP FOTA from `app/fw_url` |

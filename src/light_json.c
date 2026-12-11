@@ -3,10 +3,12 @@
  * The light's JSON, shared by MQTT (HA's JSON schema) and the HTTP API:
  *
  *   {"state":"ON"|"OFF"|"TOGGLE","brightness":0-255,"color":{"r":..,"g":..,"b":..},
- *    "effect":"Rainbow","transition":1.5,"progress":42.5}
+ *    "effect":"Rainbow","transition":1.5,"progress":42.5,"flash":"short"|"long"}
  *
  * All keys are optional. "progress" (0-100 %, one decimal) also selects the
  * Progress effect and turns the light on, unless the command says otherwise.
+ * "flash" blinks the command's color and brightness (2 s or 10 s), then the
+ * light shows as before: nothing else in that command is applied.
  * A bad value rejects the whole command, so nothing half-applies.
  */
 #include <stdio.h>
@@ -15,6 +17,7 @@
 #include <zephyr/data/json.h>
 
 #include "app.h"
+#include "led_fx.h"
 #include "progress.h"
 
 struct color {
@@ -27,6 +30,7 @@ struct command {
 	const char *effect;
 	struct json_obj_token transition; /* seconds, may have a fraction */
 	struct json_obj_token progress;   /* percent, may have a fraction */
+	const char *flash;                /* "short" or "long" */
 };
 static const struct json_obj_descr color_descr[] = {
 	JSON_OBJ_DESCR_PRIM(struct color, r, JSON_TOK_NUMBER),
@@ -40,8 +44,9 @@ static const struct json_obj_descr command_descr[] = {
 	JSON_OBJ_DESCR_PRIM(struct command, effect, JSON_TOK_STRING),
 	JSON_OBJ_DESCR_PRIM(struct command, transition, JSON_TOK_FLOAT),
 	JSON_OBJ_DESCR_PRIM(struct command, progress, JSON_TOK_FLOAT),
+	JSON_OBJ_DESCR_PRIM(struct command, flash, JSON_TOK_STRING),
 };
-enum { F_STATE, F_BRI, F_COLOR, F_EFFECT, F_TRANSITION, F_PROGRESS };
+enum { F_STATE, F_BRI, F_COLOR, F_EFFECT, F_TRANSITION, F_PROGRESS, F_FLASH };
 
 /* "1.25" seconds → 1250 ms, without floating point; capped at 1 hour. */
 static uint32_t seconds_to_ms(const struct json_obj_token *tok)
@@ -118,6 +123,15 @@ int light_json_apply(char *buf, size_t len, const char **err)
 			return -ENOENT;
 		}
 		s.effect = (uint8_t)fx;
+	}
+	if (fields & BIT(F_FLASH)) {
+		int ms = fx_flash_parse(cmd.flash);
+
+		if (ms < 0) {
+			*err = "flash: short or long";
+			return -EINVAL;
+		}
+		return led_flash(&s, ms);
 	}
 	if (fields & BIT(F_TRANSITION)) {
 		led_set_fade(&s, seconds_to_ms(&cmd.transition));

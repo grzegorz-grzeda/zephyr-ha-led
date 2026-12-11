@@ -79,6 +79,10 @@ static bool sunset_done;
 static uint16_t prog_from;
 static int64_t prog_start;
 static uint32_t fade_ms;
+/* Flash: `flash_look` blinks over everything until flash_start + flash_ms. */
+static struct shown flash_look;
+static int64_t flash_start;
+static uint32_t flash_ms;
 static K_MUTEX_DEFINE(lock);
 
 static void tick_handler(struct k_work *work);
@@ -128,9 +132,38 @@ static struct shown shown_at(int64_t now)
 }
 
 
+/* A flash frame: every LED in use lit in flash_look, or dark. */
+static void render_flash(bool lit)
+{
+	for (size_t i = 0; i < STRIP_LEN; i++) {
+		const struct shown *l = &flash_look;
+
+		pixels[i] = i < N && lit ? (struct led_rgb){
+			.r = fx_out(l->r, 255, l->bri, app_cfg.led_max_pct),
+			.g = fx_out(l->g, 255, l->bri, app_cfg.led_max_pct),
+			.b = fx_out(l->b, 255, l->bri, app_cfg.led_max_pct),
+		} : (struct led_rgb){0};
+	}
+}
+
 /* Render the frame for `now`. Returns true while more frames are needed. */
 static bool render(int64_t now)
 {
+	int flash = flash_ms ? fx_flash_lit((uint32_t)MIN(now - flash_start, UINT32_MAX),
+					    flash_ms) : -1;
+
+	if (flash >= 0) {
+		render_flash(flash);
+		last_frame = now; /* effects pause under a flash */
+		int rc = led_strip_update_rgb(strip, pixels, STRIP_LEN);
+
+		if (rc) {
+			LOG_ERR("LED update failed: %d", rc);
+		}
+		return true;
+	}
+	flash_ms = 0;
+
 	struct shown s = shown_at(now);
 	/* A paused clock (no frames while idle) resumes without a jump. */
 	uint32_t dt = (uint32_t)MIN(now - last_frame, 200);
@@ -274,11 +307,30 @@ int led_set_fade(const struct led_state *s, uint32_t transition_ms)
 	};
 	fade_start = now;
 	fade_ms = transition_ms;
+	flash_ms = 0; /* a command ends a flash */
 	k_mutex_unlock(&lock);
 
 	/* Render the first frame now; the tick continues if needed. */
 	k_work_reschedule(&tick, K_NO_WAIT);
 	state_changed();
+	return 0;
+}
+
+int led_flash(const struct led_state *look, uint32_t ms)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	flash_look = (struct shown){
+		.r = look->r, .g = look->g, .b = look->b,
+		.bri = look->brightness ? look->brightness : 255,
+	};
+	/* black blinks nothing: white then */
+	if (!(look->r | look->g | look->b)) {
+		flash_look.r = flash_look.g = flash_look.b = 255;
+	}
+	flash_start = k_uptime_get();
+	flash_ms = ms;
+	k_mutex_unlock(&lock);
+	k_work_reschedule(&tick, K_NO_WAIT);
 	return 0;
 }
 
@@ -358,7 +410,7 @@ int led_set_speed(uint16_t pct)
 	k_mutex_lock(&lock, K_FOREVER);
 	app_cfg.led_speed = pct;
 	k_mutex_unlock(&lock);
-	mqtt_ha_fx_changed();
+	mqtt_ha_settings_changed();
 	return settings_save_one("app/fx_speed", val, strlen(val));
 }
 
@@ -368,7 +420,7 @@ int led_set_reverse(bool reverse)
 	app_cfg.led_reverse = reverse;
 	k_mutex_unlock(&lock);
 	k_work_reschedule(&tick, K_NO_WAIT);
-	mqtt_ha_fx_changed();
+	mqtt_ha_settings_changed();
 	return settings_save_one("app/fx_reverse", reverse ? "1" : "0", 1);
 }
 
@@ -402,14 +454,37 @@ int led_set_max_pct(uint8_t pct)
 	app_cfg.led_max_pct = pct;
 	k_mutex_unlock(&lock);
 	k_work_reschedule(&tick, K_NO_WAIT);
+	mqtt_ha_settings_changed();
 	/* Stored like `settings write string`: the characters, no NUL. */
 	return settings_save_one("app/max_bri", val, strlen(val));
+}
+
+int led_set_boot(uint8_t policy)
+{
+	if (policy > BOOT_LAST) {
+		return -EINVAL;
+	}
+	app_cfg.led_boot = policy;
+	mqtt_ha_settings_changed();
+	return app_config_save_policy("led_boot", policy);
+}
+
+static int cmd_flash(const struct shell *sh, size_t argc, char **argv)
+{
+	struct led_state s = led_get();
+	int ms = fx_flash_parse(argc == 2 ? argv[1] : "short");
+
+	if (ms < 0) {
+		shell_error(sh, "use short or long");
+		return ms;
+	}
+	return led_flash(&s, ms);
 }
 
 /*
  * Shell: led on | off | rgb <r> <g> <b> [ms] | bri <0-255> | fx [name] | progress [%] |
  * max [1-100] | speed [10-400] | reverse [on|off] | pin [gpio] | count [1-300] | fade [ms] |
- * boot [off|on|last]. Without [ms] changes use the default fade.
+ * flash [short|long] | boot [off|on|last]. Without [ms] changes use the default fade.
  */
 static int cmd_on_off(const struct shell *sh, size_t argc, char **argv)
 {
@@ -603,8 +678,7 @@ static int cmd_boot(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "use off, on or last");
 			return p;
 		}
-		app_cfg.led_boot = (uint8_t)p;
-		p = app_config_save_policy("led_boot", (uint8_t)p);
+		p = led_set_boot((uint8_t)p);
 		if (p) {
 			shell_error(sh, "failed: %d", p);
 			return p;
@@ -630,6 +704,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(led_cmds,
 		      1),
 	SHELL_CMD_ARG(count, NULL, "Number of LEDs, stored: count [1-300]", cmd_count, 1, 1),
 	SHELL_CMD_ARG(fade, NULL, "Default fade, stored: fade [0-60000 ms]", cmd_fade, 1, 1),
+	SHELL_CMD_ARG(flash, NULL, "Blink in the color, then back: flash [short|long]",
+		      cmd_flash, 1, 1),
 	SHELL_CMD_ARG(boot, NULL, "State at power-on, stored: boot [off|on|last]", cmd_boot, 1, 1),
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(led, &led_cmds, "LED strip", NULL);

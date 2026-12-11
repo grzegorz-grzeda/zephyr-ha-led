@@ -88,6 +88,9 @@ struct led_state led_get(void);
 int led_set(const struct led_state *s);
 /* Fade from what is shown now to `s` over `transition_ms` (0 = at once). */
 int led_set_fade(const struct led_state *s, uint32_t transition_ms);
+/* Blink `look`'s color and brightness (white if black) for `ms`, then show the
+ * light as it is; the state does not change. A command ends it early. */
+int led_flash(const struct led_state *look, uint32_t ms);
 int led_effect_count(void);
 const char *led_effect_name(int idx);
 int led_effect_find(const char *name); /* index, or -ENOENT */
@@ -111,6 +114,8 @@ int led_set_default_fade(uint16_t ms);
 /* Set and store the effect speed (10-400 %) and direction, applied at once. */
 int led_set_speed(uint16_t pct);
 int led_set_reverse(bool reverse);
+/* Set and store the light's power-on policy (enum boot_policy). */
+int led_set_boot(uint8_t policy);
 
 /* Relays (GPIO outputs from zephyr,user relay-gpios); boot state per policy. */
 int relay_init(void);
@@ -182,7 +187,7 @@ void mqtt_ha_start(void);
 void mqtt_ha_state_changed(void);
 void mqtt_ha_relay_changed(int idx);
 void mqtt_ha_relay_auto_changed(int idx);
-void mqtt_ha_fx_changed(void); /* effect speed or direction */
+void mqtt_ha_settings_changed(void); /* effect speed/direction, cap, power-on policy */
 void mqtt_ha_climate_changed(void);  /* new temperature/humidity reading */
 void mqtt_ha_clock_changed(void);    /* first sync or new zone: republish diag */
 /* Publish "offline" (retained) and disconnect cleanly, at most 3 s; no reconnect after. */

@@ -57,10 +57,12 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
 - **Offline before restart**: with the serial console open, `smpmgr --ip <ip> os reset` must log `restart: requested over SMP`, then `told the broker: offline`, then the reboot.
 - **Restart watch**: `curl http://<ip>/alive` changes after every boot. The saved page's script: serve a copy with a fake `/alive` (old ID, then a new one; or the old one forever) and check it returns to `/`, and shows the 30 s and 90 s notes (thresholds shortened in the copy).
 - **Token buttons**: on the throw-away auth-bypass image, `curl -d "csrf=<csrf from />&act=token_new" http://<ip>/save` must show a 32-hex token and `/api/light` then answers 401 (on); `act=token_off` shows "The HTTP API is off" and 403 after. The shell's `web token new` does not cover the page's path.
-- **Progress and HTTP API**: `led progress 30` and `led fx` (Progress marked). Make a throw-away token with `web token new` (it is the device's, not the owner's), then `curl` `/api/light`: 401 without it, `GET` gives the state, `POST {"progress":12.5}` 200, `{"progress":120}`/unknown effect/garbage 400 and nothing changes. Finish with `web token off` (403 after) so the owner makes their own. `progress.c` changes: `tests/unit/src/test_progress.c`.
+- **Progress and HTTP API**: `led progress 30` and `led fx` (Progress marked). **First ask the owner**: a token may already be theirs (`zled-test.sh` uses one), and `web token new` replaces it. With their OK make a throw-away token with `web token new`, then `curl` `/api/light`: 401 without it, `GET` gives the state, `POST {"progress":12.5}` 200, `{"progress":120}`/unknown effect/garbage 400 and nothing changes. Finish with `web token off` (403 after) so the owner makes their own. `progress.c` changes: `tests/unit/src/test_progress.c`.
 - **Watchdog**: `diag hang` blocks the system work queue; expect a reboot after about 10 s and reset cause `watchdog: sysworkq`.
 - **Downgrade prevention**: HTTP FOTA of an older image is refused before writing; an older image marked for test over SMP is erased by MCUboot.
 - **mDNS**: a query from an ephemeral port gets TTL 10 s by design (RFC 6762 legacy unicast); the configured TTL (`CONFIG_MDNS_RESPONDER_TTL`, 120) applies to real mDNS queriers.
+
+- **Flash, Identify, power-on, cap**: `led flash`, `led flash long`, `led flash bogus` (refused); over the API `{"flash":"short"}` 200 with the state unchanged, `{"flash":"blink"}` 400. `led boot on`/`last` and `led max 50`/`100` must reach HA's Power-on behavior and Maximum output at once; HA's Identify blinks white 2 s. Put the owner's values back.
 
 ## Gotchas
 
@@ -71,6 +73,7 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
 - GPIO9 is the BOOT button and a strapping pin: never put a strip on it.
 - Settings values are stored as strings without a NUL (like `settings write string`).
 - `west spdx` needs `CONFIG_BUILD_OUTPUT_META=y`; no `--init` any more.
+- **SMP upload times out** (`Timeout (2.0s)`, "Connection to device lost") when slot 1 must be erased first (after an update it holds the previous image): add `--timeout 15`. Check `image state-read` either way; the image may be there despite exit code 1.
 
 ## Release
 

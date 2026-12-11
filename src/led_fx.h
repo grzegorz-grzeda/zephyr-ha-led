@@ -80,4 +80,13 @@ uint8_t fx_out(uint8_t c, uint8_t level, uint8_t bri, uint8_t max_pct);
 struct led_rgb fx_blend(const struct shown *a, const struct shown *b, uint32_t p);
 uint8_t fx_lerp8(uint8_t a, uint8_t b, uint32_t p1024);
 
+/* Flash (HA's "flash", Identify): lit and dark for FX_FLASH_HALF_MS each. */
+#define FX_FLASH_HALF_MS  500
+#define FX_FLASH_SHORT_MS 2000  /* HA's flash_time_short default */
+#define FX_FLASH_LONG_MS  10000 /* HA's flash_time_long default */
+/* "short" or "long" → ms, else -EINVAL. */
+int fx_flash_parse(const char *s);
+/* `elapsed` ms into a flash of `ms`: 1 lit, 0 dark, -1 over. */
+int fx_flash_lit(uint32_t elapsed, uint32_t ms);
+
 #endif

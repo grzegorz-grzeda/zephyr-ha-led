@@ -17,8 +17,11 @@
 - **Default fade**: the transition used when a command gives none (`app/fade_ms`).
 - **Gamma correction**: maps perceived level to LED duty (gamma 2.2), so equal steps look equal.
 - **Transition**: a fade of color (through HSV) and brightness from what is shown to the new state.
+- **Flash**: a short blink (`short` 2 s, `long` 10 s) in a given color on top of the light; the state does not change.
+- **Identify**: HA button that flashes the strip white for 2 s, to find which board is which.
+- **Output cap**: `app/max_bri`, 1-100 % of the physical LED output (HA: Maximum output).
 - **Stored network**: Wi-Fi credentials saved with `wifi cred add`, used for auto-connect.
-- **Boot policy**: what an output does at power-on: `off`, `on` or `last` (as before the reboot).
+- **Boot policy**: what an output does at power-on: `off`, `on` or `last` (as before the reboot); the light's is HA's Power-on behavior.
 - **Diagnostics**: link and health values (RSSI, IP, uptime, reset cause) shown as HA diagnostic sensors.
 - **Auto-off**: a relay's stored timer; switched on, it turns itself off after this many seconds.
 - **Factory reset**: erasing the settings partition (Wi-Fi, MQTT, admin password, saved state) with a 10 s BOOT hold; the device then starts in setup mode.
