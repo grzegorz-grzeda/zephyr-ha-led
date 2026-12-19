@@ -5,13 +5,13 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
-The release will be 0.21.0; `VERSION` is `0.21.0-rc.1` for the field test images.
+## [0.21.0] - 2026-12-19
 
 ### Changed
 
 - zled runs on the G2Labs Node core, the Zephyr module
   [g2labs-zephyr-node-core](https://github.com/grzegorz-grzeda/g2labs-zephyr-node-core)
-  (`west.yml` pins commit `206dd0a` until its `v0.1.0` tag; `list(APPEND SNIPPET node-core)`).
+  (`west.yml` pins its `v0.1.0` tag; `list(APPEND SNIPPET node-core)`).
   The module now owns the settings handler, Wi-Fi and setup mode, the configuration page, HTTP
   and SMP FOTA, settings over SMP, the clock, the task watchdog, diagnostics, the BOOT
   button's factory reset, the MQTT client and the Home Assistant base entities. zled keeps the

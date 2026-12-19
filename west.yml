@@ -23,8 +23,7 @@ manifest:
           - picolibc
           - tf-psa-crypto
           - zcbor
-    # The G2Labs Node core (Wi-Fi, Setup mode, page, FOTA, SMP, MQTT). Pinned to a commit on
-    # main until the module's v0.1.0 tag exists; then this moves to revision: v0.1.0.
+    # The G2Labs Node core (Wi-Fi, Setup mode, page, FOTA, SMP, MQTT), pinned to a release tag.
     - name: g2labs-zephyr-node-core
       remote: grzegorz-grzeda
-      revision: 206dd0a6fa76b0701f029f9009484e20330f0e21
+      revision: v0.1.0
