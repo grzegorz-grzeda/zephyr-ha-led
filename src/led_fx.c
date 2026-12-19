@@ -461,3 +461,8 @@ int fx_flash_lit(uint32_t elapsed, uint32_t ms)
 	}
 	return (elapsed / FX_FLASH_HALF_MS) % 2 == 0;
 }
+
+uint16_t led_count_used(uint16_t cfg)
+{
+	return CLAMP(cfg, 1, LED_COUNT_MAX);
+}

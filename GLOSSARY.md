@@ -30,7 +30,9 @@
 - **Downgrade prevention**: MCUboot refuses an image with a lower version than the running one.
 - **SBOM**: software bill of materials, SPDX files from `west spdx`, attached to each release.
 - **Setup mode**: open access point `zled-<id>` with DHCP and a catch-all DNS, so the configuration page opens as a captive portal; entered when no Wi-Fi network is stored.
-- **Configuration page**: the device's web page (port 80) with every setting; open on the setup AP, behind the admin password on the home network.
+- **Configuration page**: the device's web page (port 80) with every setting; open on the setup AP until an admin password is set, behind the admin password otherwise.
 - **Admin password**: the configuration page's password (`app/admin`, user `admin`, HTTP Basic); the page is off until it is set.
 - **LED count**: how many LEDs on the data pin are in use (`app/led_count`); 1 = a single LED such as the board's own.
 - **Data pin**: the GPIO that alone gets the WS2812 data (`app/led_pin`): 8 = the board's LED (default), 22 = the strip connector.
+- **Node core**: the Zephyr module `g2labs-zephyr-node-core` shared by the G2Labs Nodes: settings, Wi-Fi and setup mode, configuration page, FOTA, SMP, clock, watchdog, diagnostics, MQTT and the Home Assistant base entities. zled adds the light, relays and climate sensor.
+- **Field**: one setting declared as a Node core descriptor (key under `app/`, type, limits, default, SMP-writable flag, page card); zled's are in `src/fields.c`.

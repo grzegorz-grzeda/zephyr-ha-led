@@ -29,8 +29,8 @@
 #include <zephyr/dt-bindings/pinctrl/esp32c6-gpio-sigmap.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
-#include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
+#include <node/config.h>
 
 #include "app.h"
 #include "led_fx.h"
@@ -55,7 +55,18 @@ static uint8_t pin_now = BOARD_LED_PIN;
 
 /* The driver always sends chain-length pixels; those past app/led_count stay dark. */
 BUILD_ASSERT(STRIP_LEN == LED_COUNT_MAX, "chain-length must match LED_COUNT_MAX");
-#define N ((size_t)app_cfg.led_count)
+/*
+ * The settings the frame code reads, copied from app_cfg under the lock (led_init and the
+ * Fields' on_change hooks): a Field save in another thread never changes them mid-frame.
+ */
+static struct {
+	size_t n;       /* LEDs in use, led_count_used() */
+	uint16_t speed; /* effect speed, LED_SPEED_MIN..MAX % */
+	uint8_t max;    /* output cap, 1-100 % */
+	bool reverse;
+} cfg = {.n = 1, .speed = 100, .max = 100};
+static bool ready; /* led_init() ran: led_set_pin() routes */
+#define N cfg.n
 
 
 static const char *const fx_names[FX_COUNT] = {
@@ -139,9 +150,9 @@ static void render_flash(bool lit)
 		const struct shown *l = &flash_look;
 
 		pixels[i] = i < N && lit ? (struct led_rgb){
-			.r = fx_out(l->r, 255, l->bri, app_cfg.led_max_pct),
-			.g = fx_out(l->g, 255, l->bri, app_cfg.led_max_pct),
-			.b = fx_out(l->b, 255, l->bri, app_cfg.led_max_pct),
+			.r = fx_out(l->r, 255, l->bri, cfg.max),
+			.g = fx_out(l->g, 255, l->bri, cfg.max),
+			.b = fx_out(l->b, 255, l->bri, cfg.max),
 		} : (struct led_rgb){0};
 	}
 }
@@ -172,7 +183,7 @@ static bool render(int64_t now)
 	fx.n = N;
 	fx.effect = state.effect;
 	fx.prog = prog_at(now);
-	fx.t += dt * app_cfg.led_speed / 100;
+	fx.t += dt * cfg.speed / 100;
 	fx_frame(&fx);
 	if (state.effect == FX_SUNSET && state.on && fx.t >= FX_DAWN_MS) {
 		sunset_done = true;
@@ -186,11 +197,11 @@ static bool render(int64_t now)
 			pixels[i] = (struct led_rgb){0};
 			continue;
 		}
-		fx_pixel(&fx, app_cfg.led_reverse ? N - 1 - i : i, fx.t, &s, &c, &level);
+		fx_pixel(&fx, cfg.reverse ? N - 1 - i : i, fx.t, &s, &c, &level);
 		pixels[i] = (struct led_rgb){
-			.r = fx_out(c.r, level, s.bri, app_cfg.led_max_pct),
-			.g = fx_out(c.g, level, s.bri, app_cfg.led_max_pct),
-			.b = fx_out(c.b, level, s.bri, app_cfg.led_max_pct),
+			.r = fx_out(c.r, level, s.bri, cfg.max),
+			.g = fx_out(c.g, level, s.bri, cfg.max),
+			.b = fx_out(c.b, level, s.bri, cfg.max),
 		};
 	}
 	int rc = led_strip_update_rgb(strip, pixels, STRIP_LEN);
@@ -215,7 +226,7 @@ static void tick_handler(struct k_work *work)
 
 		s.on = false;
 		led_set_fade(&s, 0);
-		mqtt_ha_state_changed();
+		ha_state_changed();
 		return;
 	}
 	if (more) {
@@ -255,7 +266,14 @@ int led_init(void)
 		return -ENODEV;
 	}
 	fx.rng = sys_rand32_get() | 1;
+	k_mutex_lock(&lock, K_FOREVER);
+	cfg.n = led_count_used(app_cfg.led_count);
+	cfg.speed = CLAMP(app_cfg.led_speed, LED_SPEED_MIN, LED_SPEED_MAX);
+	cfg.max = CLAMP(app_cfg.led_max_pct, 1, 100);
+	cfg.reverse = app_cfg.led_reverse;
 	route(app_cfg.led_pin);
+	ready = true;
+	k_mutex_unlock(&lock);
 
 	/* Start dark, then fade to the boot state (policy app/led_boot). */
 	struct led_state s = state;
@@ -344,31 +362,16 @@ int led_identify(void)
 
 int led_set(const struct led_state *s)
 {
-	return led_set_fade(s, app_cfg.led_fade_ms);
-}
-
-int led_set_default_fade(uint16_t ms)
-{
-	char val[6];
-
-	app_cfg.led_fade_ms = MIN(ms, 60000);
-	snprintf(val, sizeof(val), "%u", app_cfg.led_fade_ms);
-	/* Stored like `settings write string`: the characters, no NUL. */
-	return settings_save_one("app/fade_ms", val, strlen(val));
+	return led_set_fade(s, MIN(app_cfg.led_fade_ms, 60000));
 }
 
 int led_set_count(uint16_t n)
 {
-	char val[6];
-
-	n = CLAMP(n, 1, LED_COUNT_MAX);
-	snprintf(val, sizeof(val), "%u", n);
 	k_mutex_lock(&lock, K_FOREVER);
-	app_cfg.led_count = n;
+	cfg.n = led_count_used(n);
 	k_mutex_unlock(&lock);
 	k_work_reschedule(&tick, K_NO_WAIT);
-	/* Stored like `settings write string`: the characters, no NUL. */
-	return settings_save_one("app/led_count", val, strlen(val));
+	return 0;
 }
 
 const uint8_t *led_pins(size_t *count)
@@ -389,47 +392,39 @@ bool led_pin_valid(int pin)
 
 int led_set_pin(uint8_t pin)
 {
-	char val[4];
+	int rc = 0;
 
 	if (!led_pin_valid(pin)) {
 		return -EINVAL;
 	}
 	k_mutex_lock(&lock, K_FOREVER);
-	int rc = route(pin);
-
-	if (!rc) {
-		app_cfg.led_pin = pin;
+	if (ready && pin != pin_now) {
+		rc = route(pin);
 	}
 	k_mutex_unlock(&lock);
-	k_work_reschedule(&tick, K_NO_WAIT);
-	if (rc) {
-		return rc;
+	if (ready) {
+		k_work_reschedule(&tick, K_NO_WAIT);
 	}
-	snprintf(val, sizeof(val), "%u", pin);
-	return settings_save_one("app/led_pin", val, strlen(val));
+	return rc;
 }
 
 int led_set_speed(uint16_t pct)
 {
-	char val[6];
-
-	pct = CLAMP(pct, LED_SPEED_MIN, LED_SPEED_MAX);
-	snprintf(val, sizeof(val), "%u", pct);
 	k_mutex_lock(&lock, K_FOREVER);
-	app_cfg.led_speed = pct;
+	cfg.speed = CLAMP(pct, LED_SPEED_MIN, LED_SPEED_MAX);
 	k_mutex_unlock(&lock);
-	mqtt_ha_settings_changed();
-	return settings_save_one("app/fx_speed", val, strlen(val));
+	ha_settings_changed();
+	return 0;
 }
 
 int led_set_reverse(bool reverse)
 {
 	k_mutex_lock(&lock, K_FOREVER);
-	app_cfg.led_reverse = reverse;
+	cfg.reverse = reverse;
 	k_mutex_unlock(&lock);
 	k_work_reschedule(&tick, K_NO_WAIT);
-	mqtt_ha_settings_changed();
-	return settings_save_one("app/fx_reverse", reverse ? "1" : "0", 1);
+	ha_settings_changed();
+	return 0;
 }
 
 int led_effect_count(void)
@@ -454,17 +449,12 @@ int led_effect_find(const char *name)
 
 int led_set_max_pct(uint8_t pct)
 {
-	char val[4];
-
-	pct = CLAMP(pct, 1, 100);
-	snprintf(val, sizeof(val), "%u", pct);
 	k_mutex_lock(&lock, K_FOREVER);
-	app_cfg.led_max_pct = pct;
+	cfg.max = CLAMP(pct, 1, 100);
 	k_mutex_unlock(&lock);
 	k_work_reschedule(&tick, K_NO_WAIT);
-	mqtt_ha_settings_changed();
-	/* Stored like `settings write string`: the characters, no NUL. */
-	return settings_save_one("app/max_bri", val, strlen(val));
+	ha_settings_changed();
+	return 0;
 }
 
 int led_set_boot(uint8_t policy)
@@ -472,9 +462,19 @@ int led_set_boot(uint8_t policy)
 	if (policy > BOOT_LAST) {
 		return -EINVAL;
 	}
-	app_cfg.led_boot = policy;
-	mqtt_ha_settings_changed();
-	return app_config_save_policy("led_boot", policy);
+	ha_settings_changed();
+	return 0;
+}
+
+/* Store a setting from the shell: checked and applied by its Field (fields.c). */
+static int store(const struct shell *sh, const char *key, const char *val)
+{
+	int rc = node_config_set(key, val);
+
+	if (rc) {
+		shell_error(sh, "failed: %d", rc);
+	}
+	return rc;
 }
 
 static int cmd_flash(const struct shell *sh, size_t argc, char **argv)
@@ -501,7 +501,7 @@ static int cmd_on_off(const struct shell *sh, size_t argc, char **argv)
 	s.on = argv[0][1] == 'n';
 	int rc = led_set(&s);
 
-	mqtt_ha_state_changed();
+	ha_state_changed();
 	return rc;
 }
 
@@ -515,7 +515,7 @@ static int cmd_rgb(const struct shell *sh, size_t argc, char **argv)
 	s.b = (uint8_t)strtoul(argv[3], NULL, 0);
 	int rc = argc > 4 ? led_set_fade(&s, strtoul(argv[4], NULL, 0)) : led_set(&s);
 
-	mqtt_ha_state_changed();
+	ha_state_changed();
 	return rc;
 }
 
@@ -526,7 +526,7 @@ static int cmd_bri(const struct shell *sh, size_t argc, char **argv)
 	s.brightness = (uint8_t)strtoul(argv[1], NULL, 0);
 	int rc = led_set(&s);
 
-	mqtt_ha_state_changed();
+	ha_state_changed();
 	return rc;
 }
 
@@ -544,7 +544,7 @@ static int cmd_fx(const struct shell *sh, size_t argc, char **argv)
 		s.on = true;
 		s.effect = (uint8_t)fx;
 		led_set(&s);
-		mqtt_ha_state_changed();
+		ha_state_changed();
 	}
 	for (int i = 0; i < FX_COUNT; i++) {
 		shell_print(sh, "%c %s", i == s.effect ? '*' : ' ', fx_names[i]);
@@ -565,7 +565,7 @@ static int cmd_progress(const struct shell *sh, size_t argc, char **argv)
 		s.on = true;
 		s.effect = FX_PROGRESS;
 		led_set(&s);
-		mqtt_ha_state_changed();
+		ha_state_changed();
 	}
 	progress_format(buf, sizeof(buf), s.progress);
 	shell_print(sh, "progress %s%%%s", buf, s.effect == FX_PROGRESS ? "" : " (effect off)");
@@ -575,7 +575,7 @@ static int cmd_progress(const struct shell *sh, size_t argc, char **argv)
 static int cmd_max(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc == 2) {
-		int rc = led_set_max_pct((uint8_t)CLAMP(strtoul(argv[1], NULL, 0), 1, 100));
+		int rc = app_config_set_num("max_bri", CLAMP(strtoul(argv[1], NULL, 0), 1, 100));
 
 		if (rc) {
 			shell_error(sh, "failed: %d", rc);
@@ -595,7 +595,7 @@ static int cmd_speed(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "%d-%d", LED_SPEED_MIN, LED_SPEED_MAX);
 			return -EINVAL;
 		}
-		int rc = led_set_speed((uint16_t)n);
+		int rc = app_config_set_num("fx_speed", (long)n);
 
 		if (rc) {
 			shell_error(sh, "failed: %d", rc);
@@ -615,10 +615,9 @@ static int cmd_reverse(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "use on or off");
 			return -EINVAL;
 		}
-		int rc = led_set_reverse(on);
+		int rc = store(sh, "fx_reverse", on ? "1" : "0");
 
 		if (rc) {
-			shell_error(sh, "failed: %d", rc);
 			return rc;
 		}
 	}
@@ -629,9 +628,9 @@ static int cmd_reverse(const struct shell *sh, size_t argc, char **argv)
 static int cmd_pin(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc == 2) {
-		int rc = led_set_pin((uint8_t)strtoul(argv[1], NULL, 10));
+		int rc = node_config_set("led_pin", argv[1]);
 
-		if (rc == -EINVAL) {
+		if (rc == -EINVAL || rc == -ERANGE) {
 			shell_error(sh, "pins: 8 (board LED), 22, 0, 1, 2, 3, 10, 11, 23");
 		}
 		if (rc) {
@@ -652,7 +651,7 @@ static int cmd_count(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "1-%d", LED_COUNT_MAX);
 			return -EINVAL;
 		}
-		int rc = led_set_count((uint16_t)n);
+		int rc = app_config_set_num("led_count", (long)n);
 
 		if (rc) {
 			shell_error(sh, "failed: %d", rc);
@@ -666,7 +665,7 @@ static int cmd_count(const struct shell *sh, size_t argc, char **argv)
 static int cmd_fade(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc == 2) {
-		int rc = led_set_default_fade((uint16_t)MIN(strtoul(argv[1], NULL, 0), 60000));
+		int rc = app_config_set_num("fade_ms", MIN(strtoul(argv[1], NULL, 0), 60000));
 
 		if (rc) {
 			shell_error(sh, "failed: %d", rc);
@@ -686,9 +685,8 @@ static int cmd_boot(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "use off, on or last");
 			return p;
 		}
-		p = led_set_boot((uint8_t)p);
+		p = store(sh, "led_boot", argv[1]);
 		if (p) {
-			shell_error(sh, "failed: %d", p);
 			return p;
 		}
 	}

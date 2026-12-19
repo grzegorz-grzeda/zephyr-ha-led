@@ -8,6 +8,8 @@ manifest:
   remotes:
     - name: zephyrproject-rtos
       url-base: https://github.com/zephyrproject-rtos
+    - name: grzegorz-grzeda
+      url-base: https://github.com/grzegorz-grzeda
 
   projects:
     - name: zephyr
@@ -21,3 +23,8 @@ manifest:
           - picolibc
           - tf-psa-crypto
           - zcbor
+    # The G2Labs Node core (Wi-Fi, Setup mode, page, FOTA, SMP, MQTT). Pinned to a commit on
+    # main until the module's v0.1.0 tag exists; then this moves to revision: v0.1.0.
+    - name: g2labs-zephyr-node-core
+      remote: grzegorz-grzeda
+      revision: 206dd0a6fa76b0701f029f9009484e20330f0e21

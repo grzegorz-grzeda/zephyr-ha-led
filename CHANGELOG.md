@@ -5,6 +5,76 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+The release will be 0.21.0; `VERSION` is `0.21.0-rc.1` for the field test images.
+
+### Changed
+
+- zled runs on the G2Labs Node core, the Zephyr module
+  [g2labs-zephyr-node-core](https://github.com/grzegorz-grzeda/g2labs-zephyr-node-core)
+  (`west.yml` pins commit `206dd0a` until its `v0.1.0` tag; `list(APPEND SNIPPET node-core)`).
+  The module now owns the settings handler, Wi-Fi and setup mode, the configuration page, HTTP
+  and SMP FOTA, settings over SMP, the clock, the task watchdog, diagnostics, the BOOT
+  button's factory reset, the MQTT client and the Home Assistant base entities. zled keeps the
+  light, effects, relays, climate sensor and boot policies, and declares its settings
+  (`src/fields.c`), Home Assistant entities and topics (`src/ha.c`) and page hooks
+  (`src/web_app.c`) as tables. Settings keys and stored values, topics, `unique_id`s, the
+  mDNS name, the setup AP name and the page's tabs stay as they were: no reconfiguration.
+- Home Assistant: the **Firmware** update entity gains attributes
+  (`json_attributes_topic`/`json_attributes_template`) with the Node core's version
+  (`node_core`); every other Discovery payload is unchanged.
+- Setup mode is stricter: once an admin password is set, clients on the setup access point
+  must log in too (before, the page was open to them); a client counts as on the access point
+  only when it talks to `192.168.4.1`.
+- Settings over SMP apply at once (checked like on the page, stored, then applied); before,
+  they were stored raw and applied after a restart. `host`, `port`, `user`, `prefix` and
+  `discovery` still apply after a restart. Settings from Home Assistant and the shell
+  (`led max`, `relay auto`, ...) go through the same checks and hooks.
+- HTTP FOTA checks a downloaded image against `Content-Length` and the image's own size
+  before it is marked for test.
+- MQTT reconnects with back-off (5, 10, 20, 40, 60 s; before, a fixed 5 s). Number
+  commands from Home Assistant with a fraction (`"150.5"`) are refused instead of truncated.
+- Diagnostics carry `"app"` and `"node"` versions and `"devkey":true`: images are still
+  signed with MCUboot's RSA-2048 development key, on purpose. MCUboot on the boards in the
+  field (iot-06, iot-11) only boots images signed so (`SB_CONFIG_BOOT_SIGNATURE_TYPE_RSA=y`
+  in `sysbuild.conf`; the Node core defaults to ECDSA P-256). The move to a product key needs
+  a USB reflash of MCUboot: a later step.
+- Shell: `clock`, `diag`, `fota` and `web` are gone; they are now `node clock`, `node diag`,
+  `node fota` and `node web` (e.g. `web token new` is `node web token new`, `web pass` is
+  `node web pass`, `diag hang` is `node diag hang`). `node config list|get|set` shows and sets
+  every setting.
+- Loading stored settings is stricter. A malformed value (stored by an old firmware or raw
+  over SMP before this release, e.g. `abc` for `max_bri`, a minus sign on an unsigned number)
+  is refused and the previous value (the default after a boot) stays; before, it was
+  half-parsed (`abc` became 0, then clamped). A value of 8 or more characters (e.g.
+  `00000300`) is now parsed and clamped; before, it was ignored.
+- MQTT: the relays publisher republishes every relay's state and auto-off when any one
+  changes (before, only the changed relay); the values are the same, retained.
+- Start order: MQTT starts before the configuration page (before, the page first); both
+  after Wi-Fi, as before.
+- `led_pin` (page, shell, SMP): the data moves to the new pin while the value is checked,
+  before it is stored; if the hardware refuses the pin, the change is refused and nothing is
+  stored, as before. A page save that fails on another field after the pin check leaves the
+  data on the new pin until the next restart, with the old pin still stored.
+- Build: the `CONFIG_APP_*` Kconfig options are gone. The Node core's are `CONFIG_NODE_*`
+  (zled's values in `prj.conf`); the LED and sensor defaults are in `src/app.h`.
+  `sysbuild/mcuboot.conf` is gone: the Node core's sysbuild defaults give MCUboot the same
+  downgrade prevention.
+- `SECURITY.md` points flaws in the Node core to the module's `SECURITY.md`.
+
+### Removed
+
+- Code now in the Node core: `config.c`, `wifi.c`, `provision.c`, `web.c`, `form.c`, `tz.c`,
+  `clock.c`, `diag.c`, `health.c`, `button.c`, `fota.c`, `fota_image.c`, `smp_hooks.c`,
+  `mqtt_ha.c`, `sections-rom.ld`, `Kconfig`, `scripts/smp_setting.py` and
+  `scripts/web_form.py` (the module ships both), and their unit tests (TZ with its glibc
+  vectors and CI step, form, FOTA header): the module tests that code.
+
+### Added
+
+- Unit tests of zled on the Node core: its settings as Fields (keys, defaults, limits, load
+  behaviour, SMP-writable keys), Home Assistant Discovery compared per topic with zled
+  v0.20.1's, and the Light, Relays and Sensor tabs and the Identify card byte for byte.
+
 ## [0.20.1] - 2026-12-11
 
 ### Changed

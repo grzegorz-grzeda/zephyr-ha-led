@@ -6,18 +6,19 @@ status: ready
 group: workflow
 related: [arch/overview, topic/history, SPEC-0001]
 created: 2026-12-08
-updated: 2026-12-08
-source: v0.1.0-v0.12.1 development sessions
+updated: 2026-12-19
+source: v0.1.0-v0.12.1 development sessions; Node core migration (module ISSUE-0009)
 ---
 
 # Build, flash, test and release on real boards
 
-How to work on this firmware without breaking the owner's two boards: the commands, how each feature was verified on hardware, and the traps already hit. Unit tests (`tests/unit`, `west twister -T tests -p native_sim/native/64`, ASan and UBSan on) cover the pure logic: TZ, progress, parsing, boot policies, form and CSRF/Origin checks, the FOTA header, LED effects and output. Wi-Fi, MQTT, HTTP serving and the LED driver still need the hardware checks below.
+How to work on this firmware without breaking the owner's two boards: the commands, how each feature was verified on hardware, and the traps already hit. Unit tests (`tests/unit`, `west twister -T tests -p native_sim/native/64`, ASan and UBSan on) cover the pure logic (progress, parsing, boot policies, LED effects and output) and zled's declarations on the Node core: Fields (keys, defaults, limits, SMP flags), Home Assistant Discovery against zled's goldens and the Light, Relays and Sensor tabs byte for byte. TZ, form, CSRF/Origin and FOTA header tests live in the Node core module. Wi-Fi, MQTT, HTTP serving and the LED driver still need the hardware checks below.
 
 ## Environment
 
 - West T2 workspace `~/zephyrproject`, venv `~/zephyrproject/.venv`, SDK `~/zephyr-sdk-1.0.1` (`ZEPHYR_SDK_INSTALL_DIR`).
-- Zephyr is pinned in `west.yml` (also what CI uses). `name-allowlist` must keep `tf-psa-crypto`: mbedtls fails without it.
+- Zephyr and the Node core (`g2labs-zephyr-node-core`) are pinned in `west.yml` (also what CI uses). `name-allowlist` must keep `tf-psa-crypto`: mbedtls fails without it.
+- The local workspace's manifest is Zephyr's, so it does not know the Node core: pass `-DZEPHYR_EXTRA_MODULES=$M` to `west build` (sysbuild forwards it) and `-x ZEPHYR_EXTRA_MODULES=$M` to `west twister`, with `M=~/projects/g2labs-zephyr-node-core` checked out at the commit `west.yml` pins.
 - `west blobs fetch hal_espressif` once per workspace (Wi-Fi blobs).
 - Tools in the venv: `esptool`, `smpmgr`, `imgtool`, `pyserial`.
 
@@ -25,10 +26,12 @@ How to work on this firmware without breaking the owner's two boards: the comman
 
 ```bash
 cd ~/zephyrproject && source .venv/bin/activate && export ZEPHYR_SDK_INSTALL_DIR=~/zephyr-sdk-1.0.1
-west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build
+M=~/projects/g2labs-zephyr-node-core
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build -- -DZEPHYR_EXTRA_MODULES=$M
+west twister -T apps/zephyr-ha-led/tests -p native_sim/native/64 --enable-ubsan -x ZEPHYR_EXTRA_MODULES=$M
 west flash -d apps/zephyr-ha-led/build
 esptool --port /dev/ttyACM0 read-mac          # which board is on USB
-python3 apps/zephyr-ha-led/scripts/console.py --reset --wait 30 "diag" "web" "led count"
+python3 apps/zephyr-ha-led/scripts/console.py --reset --wait 30 "node diag" "node web" "led count"
 ```
 
 `west flash` rebuilds first when sources changed: it flashes what the sources say *now*, not the last build (bit us once with a temporary test image). The esp32 runner has no `--skip-rebuild`.
@@ -44,21 +47,21 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
 
 ## Verifying on hardware
 
-- **Boot and broker**: console log shows `zephyr-ha-led <version>`, `wifi_auto: connected`, `mqtt_ha: connected`. A new FOTA image is only confirmed after that; otherwise MCUboot reverts after the 5 min confirm timeout.
+- **Boot and broker**: console log shows `zephyr-ha-led <version>`, `connected` (Wi-Fi), `connected to <broker>:<port>` (MQTT), both from the Node core. A new FOTA image is only confirmed after that; otherwise MCUboot reverts after the 5 min confirm timeout.
 - **Configuration page from the LAN**: `curl -s -o /dev/null -w '%{http_code}' http://<ip>/` must be `401` (password set) or `403` (no admin password yet).
-- **Page content and saving without the owner's password**: build a throw-away image whose `check_access()` returns `ACCESS_OK` (patch the setup-AP condition to `1`), flash it *with the patch in place*, test, then restore `src/web.c` and flash the real build. Never commit the patch. With it:
-  - fetch the page, `scripts/web_form.py page.html > body.txt` (passwords empty = kept);
+- **Page content and saving without the owner's password**: build a throw-away image whose `check_access()` (the Node core's `src/node_web.c`, in a local checkout passed as `ZEPHYR_EXTRA_MODULES`) lets every client in, flash it *with the patch in place*, test, then restore the module and flash the real build. Never commit the patch. With it:
+  - fetch the page, the Node core's `scripts/web_form.py page.html > body.txt` (passwords empty = kept);
   - attack cases must be 403: no `csrf` field, wrong token, `Origin: http://evil.example`, a foreign `Referer`, a look-alike origin, a token from before a reboot;
   - a good POST (`Origin: http://<ip>`) gives 200 "Saved", the device reboots and reconnects to Wi-Fi and MQTT (proves the secrets were kept).
-- **Setup mode**: `web setup` on the shell opens the AP without erasing anything (reboots after 15 min). The PC has no Wi-Fi: the phone flow is the owner's test.
+- **Setup mode**: `node web setup` on the shell opens the AP without erasing anything (reboots after 15 min). The PC has no Wi-Fi: the phone flow is the owner's test.
 - **Climate**: no board has an SHT3x yet; without one `climate` prints `no SHT3x` and HA gets no climate entities. With one (GPIO6/7, restart after connecting) `climate` prints a reading and `zled/<id>/climate` follows every `app/th_interval` s.
-- **Clock**: about 15 s after boot the log shows `clock: <local time> from <server>`; `clock` prints the time and the last sync, `diag` has `"time"` and `"synced"`. `clock tz bogus` must be refused. `tz.c` changes: the unit tests compare it to glibc at every DST change of 15 zones; add a zone to `tests/unit/tools/tz_vectors.c` and regenerate `tz_vectors.h` (glibc answers a DST zone without rules from the host's `posixrules`, so those are tested against the explicit US rule instead).
-- **Settings over SMP**: `scripts/smp_setting.py <ip> fade_ms <current value>` stores; `pass`, `api_token`, `led_pin 5`, `tz bogus` must give `EACCESSDENIED`. Write only values the board already has, unless the owner asked for a change.
+- **Clock**: about 15 s after boot the log shows `<local time> from <server>`; `node clock` prints the time and the last sync, `node diag` has `"time"` and `"synced"`. `node clock tz bogus` must be refused. The TZ code and its glibc vectors are the Node core's.
+- **Settings over SMP**: the Node core's `scripts/smp_setting.py <ip> fade_ms <current value>` stores and applies at once (`node config get fade_ms`); `pass`, `api_token`, `led_pin 5`, `tz bogus` must give `EACCESSDENIED`. A long value: `smp_setting.py <ip> fw_url <current url>` (the URL from `node config get fw_url`, up to 127 characters) must store; `node config get fw_url` on the console then shows it unchanged (SMP reads are refused; SMP value length 128, as zled). Write only values the board already has, unless the owner asked for a change.
 - **Offline before restart**: with the serial console open, `smpmgr --ip <ip> os reset` must log `restart: requested over SMP`, then `told the broker: offline`, then the reboot.
 - **Restart watch**: `curl http://<ip>/alive` changes after every boot. The saved page's script: serve a copy with a fake `/alive` (old ID, then a new one; or the old one forever) and check it returns to `/`, and shows the 30 s and 90 s notes (thresholds shortened in the copy).
-- **Token buttons**: on the throw-away auth-bypass image, `curl -d "csrf=<csrf from />&act=token_new" http://<ip>/save` must show a 32-hex token and `/api/light` then answers 401 (on); `act=token_off` shows "The HTTP API is off" and 403 after. The shell's `web token new` does not cover the page's path.
-- **Progress and HTTP API**: `led progress 30` and `led fx` (Progress marked). **First ask the owner**: a token may already be theirs (`zled-test.sh` uses one), and `web token new` replaces it. With their OK make a throw-away token with `web token new`, then `curl` `/api/light`: 401 without it, `GET` gives the state, `POST {"progress":12.5}` 200, `{"progress":120}`/unknown effect/garbage 400 and nothing changes. Finish with `web token off` (403 after) so the owner makes their own. `progress.c` changes: `tests/unit/src/test_progress.c`.
-- **Watchdog**: `diag hang` blocks the system work queue; expect a reboot after about 10 s and reset cause `watchdog: sysworkq`.
+- **Token buttons**: on the throw-away auth-bypass image, `curl -d "csrf=<csrf from />&act=token_new" http://<ip>/save` must show a 32-hex token and `/api/light` then answers 401 (on); `act=token_off` shows "The HTTP API is off" and 403 after. The shell's `node web token new` does not cover the page's path.
+- **Progress and HTTP API**: `led progress 30` and `led fx` (Progress marked). **First ask the owner**: a token may already be theirs (`zled-test.sh` uses one), and `node web token new` replaces it. With their OK make a throw-away token with `node web token new`, then `curl` `/api/light`: 401 without it, `GET` gives the state, `POST {"progress":12.5}` 200, `{"progress":120}`/unknown effect/garbage 400 and nothing changes. Finish with `node web token off` (403 after) so the owner makes their own. `progress.c` changes: `tests/unit/src/test_progress.c`.
+- **Watchdog**: `node diag hang` blocks the system work queue; expect a reboot after about 10 s and reset cause `watchdog: sysworkq`.
 - **Downgrade prevention**: HTTP FOTA of an older image is refused before writing; an older image marked for test over SMP is erased by MCUboot.
 - **mDNS**: a query from an ephemeral port gets TTL 10 s by design (RFC 6762 legacy unicast); the configured TTL (`CONFIG_MDNS_RESPONDER_TTL`, 120) applies to real mDNS queriers.
 

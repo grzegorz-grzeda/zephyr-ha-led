@@ -76,6 +76,7 @@ void fx_pixel(const struct fx *f, size_t p, uint32_t t, const struct shown *base
 	      struct led_rgb *c, uint8_t *level);
 /* Color × level × brightness, gamma, then the output cap (percent): LED duty. */
 uint8_t fx_out(uint8_t c, uint8_t level, uint8_t bri, uint8_t max_pct);
+
 /* Color between a and b at p/1024, the short way round the hue wheel. */
 struct led_rgb fx_blend(const struct shown *a, const struct shown *b, uint32_t p);
 uint8_t fx_lerp8(uint8_t a, uint8_t b, uint32_t p1024);
@@ -88,5 +89,11 @@ uint8_t fx_lerp8(uint8_t a, uint8_t b, uint32_t p1024);
 int fx_flash_parse(const char *s);
 /* `elapsed` ms into a flash of `ms`: 1 lit, 0 dark, -1 over. */
 int fx_flash_lit(uint32_t elapsed, uint32_t ms);
+
+/*
+ * LEDs the frame code drives for a configured count: app/led_count clamped to
+ * 1..LED_COUNT_MAX, so a torn or out-of-range value never indexes past the strip.
+ */
+uint16_t led_count_used(uint16_t cfg);
 
 #endif

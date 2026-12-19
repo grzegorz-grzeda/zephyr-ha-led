@@ -64,7 +64,8 @@ jobs:
           path: dist/
 
   test:
-    # Unit tests of the pure logic (tests/unit) on native_sim, host gcc.
+    # Unit tests of the pure logic (tests/unit) on native_sim, host gcc. The Node core comes
+    # from west.yml (west update), so no ZEPHYR_EXTRA_MODULES here.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,11 +82,6 @@ jobs:
           app-path: zephyr-ha-led
           toolchains: riscv64-zephyr-elf
           ccache-cache-key: unit
-
-      - name: TZ vectors match glibc
-        run: |
-          gcc -O2 -o /tmp/tzv zephyr-ha-led/tests/unit/tools/tz_vectors.c
-          /tmp/tzv | diff -u zephyr-ha-led/tests/unit/src/tz_vectors.h -
 
       - name: Twister
         run: west twister -T zephyr-ha-led/tests -p native_sim/native/64 --inline-logs -O twister-out

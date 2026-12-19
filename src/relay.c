@@ -6,6 +6,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
+#include <node/config.h>
 
 #include "app.h"
 
@@ -17,6 +18,22 @@ static const struct gpio_dt_spec relays[] = {
 	DT_FOREACH_PROP_ELEM_SEP(USER_NODE, relay_gpios, GPIO_DT_SPEC_GET_BY_IDX, (,))
 };
 static atomic_t states;
+/*
+ * Auto-off seconds per relay: copied from the Fields (app/relay<n>_auto) under the lock in
+ * relay_init() and relay_set_auto() (the Field's on_change hook). Timers and readers use only
+ * this copy, so a Field save in another thread never gives them a torn value.
+ */
+static uint32_t auto_s[ARRAY_SIZE(relays)];
+static K_MUTEX_DEFINE(lock);
+
+static uint32_t auto_get(int idx)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	uint32_t s = auto_s[idx];
+
+	k_mutex_unlock(&lock);
+	return s;
+}
 
 /* Auto-off: one timer per relay. */
 static struct relay_timer {
@@ -51,7 +68,7 @@ static int set(int idx, bool on, uint32_t seconds)
 	int rc = gpio_pin_set_dt(&relays[idx], on);
 
 	if (rc == 0) {
-		seconds = seconds ?: app_cfg.relay_auto_s[idx];
+		seconds = seconds ?: auto_get(idx);
 		if (on && seconds) {
 			/* (Re)start the timer: switching on again extends it. */
 			k_work_reschedule(&timers[idx].work, K_SECONDS(seconds));
@@ -59,7 +76,7 @@ static int set(int idx, bool on, uint32_t seconds)
 			k_work_cancel_delayable(&timers[idx].work);
 		}
 		atomic_set_bit_to(&states, idx, on);
-		mqtt_ha_relay_changed(idx);
+		ha_relays_changed();
 		state_changed();
 		LOG_INF("relay %d %s", idx + 1, on ? "on" : "off");
 	}
@@ -78,16 +95,14 @@ int relay_on_for(int idx, uint32_t seconds)
 
 int relay_set_auto(int idx, uint32_t seconds)
 {
-	char key[16], val[8];
-
 	if (idx < 0 || idx >= relay_count()) {
 		return -EINVAL;
 	}
-	app_cfg.relay_auto_s[idx] = MIN(seconds, 86400);
-	mqtt_ha_relay_auto_changed(idx);
-	snprintf(key, sizeof(key), "relay%d_auto", idx + 1);
-	snprintf(val, sizeof(val), "%u", app_cfg.relay_auto_s[idx]);
-	return app_config_save(key, val);
+	k_mutex_lock(&lock, K_FOREVER);
+	auto_s[idx] = MIN(seconds, 86400);
+	k_mutex_unlock(&lock);
+	ha_relays_changed();
+	return 0;
 }
 
 int relay_init(void)
@@ -95,6 +110,9 @@ int relay_init(void)
 	BUILD_ASSERT(ARRAY_SIZE(relays) <= ARRAY_SIZE(app_cfg.relay_boot));
 
 	for (int i = 0; i < relay_count(); i++) {
+		k_mutex_lock(&lock, K_FOREVER);
+		auto_s[i] = MIN(app_cfg.relay_auto_s[i], 86400);
+		k_mutex_unlock(&lock);
 		timers[i].idx = i;
 		k_work_init_delayable(&timers[i].work, timer_handler);
 	}
@@ -125,9 +143,8 @@ static int relay_boot(const struct shell *sh, size_t argc, char **argv)
 			return -EINVAL;
 		}
 		if (argc == 4) {
-			app_cfg.relay_boot[idx] = (uint8_t)p;
 			snprintf(key, sizeof(key), "relay%d_boot", idx + 1);
-			p = app_config_save_policy(key, (uint8_t)p);
+			p = node_config_set(key, argv[3]);
 			if (p) {
 				shell_error(sh, "failed: %d", p);
 				return p;
@@ -151,7 +168,11 @@ static int relay_auto(const struct shell *sh, size_t argc, char **argv)
 			return -EINVAL;
 		}
 		if (argc == 4) {
-			int rc = relay_set_auto(idx, strtoul(argv[3], NULL, 10));
+			char key[16];
+			int rc;
+
+			snprintf(key, sizeof(key), "relay%d_auto", idx + 1);
+			rc = app_config_set_num(key, MIN(strtoul(argv[3], NULL, 10), 86400));
 
 			if (rc) {
 				shell_error(sh, "failed: %d", rc);
@@ -160,8 +181,10 @@ static int relay_auto(const struct shell *sh, size_t argc, char **argv)
 		}
 	}
 	for (int i = 0; i < relay_count(); i++) {
-		if (app_cfg.relay_auto_s[i]) {
-			shell_print(sh, "relay %d auto-off: %u s", i + 1, app_cfg.relay_auto_s[i]);
+		uint32_t s = auto_get(i);
+
+		if (s) {
+			shell_print(sh, "relay %d auto-off: %u s", i + 1, s);
 		} else {
 			shell_print(sh, "relay %d auto-off: never", i + 1);
 		}

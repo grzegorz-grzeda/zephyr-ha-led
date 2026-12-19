@@ -25,3 +25,7 @@ MCUboot via sysbuild, swap using offset (no scratch partition), signature check,
 - The bootloader itself only changes over USB; a board needs `mcuboot-v*.bin` at offset 0 once to get a new bootloader feature.
 - A swap takes about 25 s before the app starts: it looks like missing uptime, not a reboot.
 - Changing the mode or the partition table is a MAJOR release (USB re-flash, settings layout).
+
+## Update (Node core migration)
+
+The Node core's sysbuild defaults now add `CONFIG_MCUBOOT_DOWNGRADE_PREVENTION` (zled's `sysbuild/mcuboot.conf` is gone; the MCUboot configuration is unchanged) and its HTTP FOTA refuses older images (zled's `fota.c` moved there). zled keeps RSA-2048 with the development key (`sysbuild.conf`), which the boards' MCUboot requires.

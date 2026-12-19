@@ -16,8 +16,9 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
+
+#include <node/node.h>
 
 #include "app.h"
 
@@ -73,7 +74,7 @@ static void read_handler(struct k_work *work)
 	reading = c;
 	k_mutex_unlock(&lock);
 	if (changed || c.ok) {
-		mqtt_ha_climate_changed();
+		ha_climate_changed();
 	}
 	k_work_reschedule(&read_work, K_SECONDS(app_cfg.th_interval_s));
 }
@@ -106,21 +107,13 @@ struct climate climate_get(void)
 	return c;
 }
 
-static int save_num(const char *key, int32_t v)
-{
-	char val[12];
-
-	snprintf(val, sizeof(val), "%d", v);
-	return app_config_save(key, val);
-}
-
 int climate_set_interval(uint16_t s)
 {
 	app_cfg.th_interval_s = CLAMP(s, TH_INTERVAL_MIN, TH_INTERVAL_MAX);
 	if (sensor) {
 		k_work_reschedule(&read_work, K_NO_WAIT);
 	}
-	return save_num("th_interval", app_cfg.th_interval_s);
+	return 0;
 }
 
 int climate_set_offsets(int16_t t, int16_t h)
@@ -130,9 +123,21 @@ int climate_set_offsets(int16_t t, int16_t h)
 	if (sensor) {
 		k_work_reschedule(&read_work, K_NO_WAIT);
 	}
-	int rc = save_num("t_offset", app_cfg.t_offset);
+	return 0;
+}
 
-	return rc ?: save_num("h_offset", app_cfg.h_offset);
+/* Diagnostics (<base>/diag, the Status tab): the reading, when there is one. */
+int node_app_diag_extra(char *buf, size_t len)
+{
+	struct climate c = climate_get();
+	char t[12], h[12];
+
+	if (!c.ok) {
+		return 0;
+	}
+	climate_format(t, sizeof(t), c.t);
+	climate_format(h, sizeof(h), c.h);
+	return snprintf(buf, len, ",\"temperature\":%s,\"humidity\":%s", t, h);
 }
 
 /* Shell: climate | climate interval [s] | climate offset [t h] (°C, %RH, e.g. -1.5 0) */
@@ -164,7 +169,7 @@ static int cmd_interval(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "%d-%d", TH_INTERVAL_MIN, TH_INTERVAL_MAX);
 			return -EINVAL;
 		}
-		int rc = climate_set_interval((uint16_t)s);
+		int rc = app_config_set_num("th_interval", (long)s);
 
 		if (rc) {
 			shell_error(sh, "failed: %d", rc);
@@ -187,7 +192,9 @@ static int cmd_offset(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "temperature -10..10 °C, humidity -20..20 %%RH, e.g. -1.5 0");
 			return -EINVAL;
 		}
-		int rc = climate_set_offsets((int16_t)tv, (int16_t)hv);
+		int rc = app_config_set_num("t_offset", tv);
+
+		rc = rc ?: app_config_set_num("h_offset", hv);
 
 		if (rc) {
 			shell_error(sh, "failed: %d", rc);

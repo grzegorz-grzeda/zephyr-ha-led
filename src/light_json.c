@@ -138,7 +138,7 @@ int light_json_apply(char *buf, size_t len, const char **err)
 	} else {
 		led_set(&s); /* default fade */
 	}
-	mqtt_ha_state_changed();
+	ha_state_changed();
 	return 0;
 }
 

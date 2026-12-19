@@ -24,3 +24,7 @@ An image that boots but cannot reach the network would otherwise be confirmed at
 
 - A broker outage during an update rolls the update back; retry later.
 - Any change that breaks MQTT is caught by the rollback, not by the user.
+
+## Update (Node core migration)
+
+The Node core does this now (zled's `health.c` moved there): it confirms the image on the first broker connection, with the same 5 min revert.

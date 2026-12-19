@@ -28,7 +28,7 @@ def main():
     ap.add_argument("--port", default="/dev/ttyACM0")
     ap.add_argument("--reset", action="store_true", help="reboot the board via RTS first")
     ap.add_argument("--wait", type=float, default=0.5, help="seconds of log to read first")
-    ap.add_argument("cmd", nargs="*", help="shell commands, e.g. 'led count' diag")
+    ap.add_argument("cmd", nargs="*", help="shell commands, e.g. 'led count' 'node diag'")
     args = ap.parse_args()
 
     port = serial.Serial(args.port, 115200, timeout=0.2)

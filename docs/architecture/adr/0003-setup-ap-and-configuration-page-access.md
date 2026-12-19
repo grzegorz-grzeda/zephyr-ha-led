@@ -27,3 +27,7 @@ A fresh or factory-reset board needs Wi-Fi and MQTT credentials without a USB ca
 - Anyone in radio range can claim a board while it is in setup mode: set it up right away.
 - Plain HTTP: the admin password crosses the LAN in clear text until ISSUE-0003.
 - Scripts must send the token and an origin (see `scripts/web_form.py`).
+
+## Update (Node core migration)
+
+The configuration page and setup mode moved to the Node core (`g2labs-zephyr-node-core`). It is stricter than this decision: once an admin password is set, setup-AP clients must log in too, and a client counts as on the setup AP only when it talks to `192.168.4.1`. `scripts/web_form.py` is the module's now.

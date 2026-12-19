@@ -28,7 +28,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Climate | Optional Sensirion SHT3x on I2C (GPIO6/7): temperature and humidity in HA, offsets, read interval |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
 | CI/CD | GitHub Actions: build and unit tests (`native_sim`) on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
-| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `clock`, `diag`, `fota`, `web` |
+| Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `node` (`node config`, `node clock`, `node diag`, `node fota`, `node web`) |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
 > **Not for production.** Images are signed with MCUboot's public development key, SMP
@@ -36,7 +36,14 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 
 ## Build and flash
 
-The repo is a west manifest (`west.yml`) pinning the Zephyr commit it's tested against.
+The Node core (Wi-Fi and setup mode, configuration page, FOTA over HTTP and SMP, settings over
+SMP, clock, watchdog, diagnostics, MQTT and the Home Assistant base entities) comes from the
+Zephyr module [g2labs-zephyr-node-core](https://github.com/grzegorz-grzeda/g2labs-zephyr-node-core).
+This repo holds the light, the effects, the relays, the climate sensor and their settings,
+entities and API (`src/fields.c`, `src/ha.c`, `src/web_app.c`).
+
+The repo is a west manifest (`west.yml`) pinning the Zephyr commit it's tested against and
+the Node core.
 Fresh workspace (Zephyr SDK with the `riscv64-zephyr-elf` toolchain installed):
 
 ```sh
@@ -47,15 +54,18 @@ west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild zephyr-ha-led -d buil
 west flash -d build --esp-device /dev/ttyACM0
 ```
 
-Unit tests of the pure logic (TZ, progress bar, number parsing, boot policies) run on the
-host, no board needed:
+Unit tests of the pure logic (progress bar, number parsing, boot policies, effects) and of
+zled's settings, Home Assistant Discovery and page tabs on the Node core run on the host, no
+board needed:
 
 ```sh
 west twister -T zephyr-ha-led/tests -p native_sim/native/64
 ```
 
 It also builds inside an existing Zephyr workspace (e.g. as `apps/zephyr-ha-led`) at a
-close enough Zephyr revision.
+close enough Zephyr revision; if that workspace's manifest does not list the Node core, add
+`-- -DZEPHYR_EXTRA_MODULES=<path to g2labs-zephyr-node-core>` to `west build` and
+`-x ZEPHYR_EXTRA_MODULES=<path>` to `west twister`.
 
 Or take a release: `zephyr-ha-led-v*.signed.bin` for FOTA, `mcuboot-v*.bin` for USB at 0x0.
 
@@ -69,7 +79,7 @@ section as notes. To release: bump `VERSION`, add the CHANGELOG section, commit,
 
 ### No downgrades
 
-MCUboot is built with `MCUBOOT_DOWNGRADE_PREVENTION` (`sysbuild/mcuboot.conf`): it erases an
+MCUboot is built with `MCUBOOT_DOWNGRADE_PREVENTION` (the Node core's sysbuild defaults): it erases an
 image in slot 1 older than the running one and keeps booting the current image. Same
 version passes (re-install); reverting a failed test boot still works. HTTP FOTA checks the
 version in the image header first and refuses older images without a reboot. The bootloader
@@ -90,7 +100,8 @@ access point `zled-<last 6 of the device ID>`:
    and opens the access point again.
 
 The access point is open, so anyone nearby can configure the device while it is up: set it
-up right away. Only clients on the access point get the page without a password.
+up right away. Clients on the access point (talking to 192.168.4.1) get the page without a
+password only while no admin password is set; once one is, they log in like everyone else.
 
 ## Configuration page
 
@@ -105,7 +116,7 @@ after 30 s it says the restart takes long, after 90 s to check the device (power
 the saved settings; with a wrong network it opens its setup access point).
 
 The page is off until an admin password exists: set one in setup mode or in the shell with
-`web pass <password>`. `web token [new|off]` manages the HTTP API token. `web setup` opens the setup access point without erasing anything.
+`node web pass <password>`. `node web token [new|off]` manages the HTTP API token. `node web setup` opens the setup access point without erasing anything.
 HTTP is plain text: the password crosses your LAN unencrypted.
 Saving only works from the page itself (a per-boot token and an `Origin` check stop other
 web sites from posting it through your logged-in browser), and five wrong passwords pause
@@ -146,8 +157,10 @@ settings write string app/relay1_auto 0      # auto-off seconds, 0 = never
 kernel reboot cold
 ```
 
-Defaults come from `Kconfig` (`APP_MQTT_HOST=homeassistant.local`, port 1883, prefix `zled`,
-discovery prefix `homeassistant`, max brightness 100 %, default fade 500 ms).
+Defaults: the Node core's Kconfig (`CONFIG_NODE_*`, zled's values in `prj.conf`: broker
+`homeassistant.local`, port 1883, prefix `zled`, discovery prefix `homeassistant`) and
+`src/app.h` (max brightness 100 %, default fade 500 ms, 1 LED on GPIO8). `node config list`
+shows every setting, `node config set <key> <value>` checks, stores and applies one.
 
 LED test: `led count 60`, `led rgb 255 0 0`, `led rgb 0 0 255 2000` (2 s fade), `led bri 64`, `led fx rainbow`,
 `led fx none`, `led off`.
@@ -193,7 +206,7 @@ One-shot: `relay 2 on 600` switches relay 2 on for 10 minutes, whatever its auto
 A task watchdog watches the system work queue (LED, Wi-Fi, saves, button; 10 s) and the MQTT
 thread (5 min, DNS and TCP connects can be slow), backed by the chip's hardware watchdog. A
 starving task reboots the device; "Last reset" in HA then reads `watchdog: <task>`.
-`diag hang` blocks the work queue to try it.
+`node diag hang` blocks the work queue to try it.
 
 ### Diagnostics
 
@@ -201,11 +214,11 @@ The device publishes `zled/<id>/diag` on connect and every minute; HA shows it a
 sensors on the device page: Wi-Fi signal (dBm), Wi-Fi network, IP address, Uptime, Last time sync and Last reset
 (`power-on`, `software`, `watchdog`, `brownout`, ...). Uptimes that keep starting over, or a reset
 reason other than `software` / `power-on`, point at crashes or power trouble; a signal below
-about -75 dBm explains flaky FOTA. `diag` in the shell prints the same JSON.
+about -75 dBm explains flaky FOTA. `node diag` in the shell prints the same JSON.
 
 HA also gets a **Restart** button (device configuration) and a **Firmware** update entity:
 installed version and install progress from `zled/<id>/version`, latest from the retained
-`zled/latest`.
+`zled/latest`, and the Node core's version as an attribute (`node_core`).
 
 ### Update from Home Assistant
 
@@ -268,9 +281,9 @@ actions:
       payload: "{{ ver }}"
 ```
 
-Without HA, `fota http://<host>/<file>` in the shell does the same from any HTTP server
-(`python3 -m http.server`). A failed download (HTTP error, timeout, short file) leaves the
-running image alone. The whole update takes about 20 s download + 25 s swap.
+Without HA, `node fota http://<host>/<file>` in the shell does the same from any HTTP server
+(`python3 -m http.server`). A failed download (HTTP error, timeout, short file: the image
+is checked against `Content-Length` and its own header) leaves the running image alone. The whole update takes about 20 s download + 25 s swap.
 
 ### Effects and transitions
 
@@ -428,7 +441,7 @@ The light over plain HTTP, for scripts on a laptop: a build's progress, red or g
 a failed or passed job. Every change reaches Home Assistant at once, like one from HA.
 
 Make a token on the configuration page (Access tab, **New token**) or in the shell
-(`web token new`). It is shown once; a new one replaces it, **Turn off** (`web token off`)
+(`node web token new`). It is shown once; a new one replaces it, **Turn off** (`node web token off`)
 removes it and turns the API off. Without a token the API answers 403.
 
 | Request | Body | Answer |
@@ -494,11 +507,12 @@ A board without USB takes settings over SMP too, write only and only keys that h
 secret: `host`, `port`, `user`, `prefix`, `discovery`, `max_bri`, `fade_ms`, `led_count`,
 `led_pin`, `fx_speed`, `fx_reverse`, `th_interval`, `t_offset`, `h_offset`, `led_boot`,
 `relay<n>_boot`, `relay<n>_auto`, `fw_url`, `ntp`, `tz`. Passwords, the API token, Wi-Fi
-and every read are refused, so nothing secret leaves the device. A write is stored at
-once and applies after a restart:
+and every read are refused, so nothing secret leaves the device. A write is checked like
+on the page, stored and applied at once; `host`, `port`, `user`, `prefix` and `discovery`
+apply after a restart (`--reset`). The script is the Node core's (`scripts/` there):
 
 ```sh
-scripts/smp_setting.py 10.0.20.49 led_pin 22 --reset
+smp_setting.py 10.0.20.49 led_pin 22
 ```
 
 SMP has no authentication (ISSUE-0005): anyone who can reach it can already upload an
@@ -581,9 +595,9 @@ to 15 min.
 Local time comes from `app/tz`, a POSIX TZ string with the daylight-saving rule
 (default `CET-1CEST,M3.5.0,M10.5.0/3`, Central Europe; `GMT0BST,M3.5.0/1,M10.5.0` UK,
 `EET-2EEST,M3.5.0/3,M10.5.0/4`, `UTC0`). Set both on the **Time** tab or in the shell:
-`clock` (time, last sync), `clock sync`, `clock server [host|-]` (`-` = the router's only),
-`clock tz [TZ]`. The Status tab shows the time; Home Assistant gets a **Last time sync**
-diagnostic sensor, and `diag` carries `"time"` and `"synced"` (both `null` before the
+`node clock` (time, last sync), `node clock sync`, `node clock server [host|-]` (`-` = the
+router's only), `node clock tz [TZ]`. The Status tab shows the time; Home Assistant gets a
+**Last time sync** diagnostic sensor, and `node diag` carries `"time"` and `"synced"` (both `null` before the
 first sync). Console log lines carry the UTC date and time (`1970-01-01` until the sync).
 
 ## License
