@@ -26,4 +26,4 @@ manifest:
     # The G2Labs Node core (Wi-Fi, Setup mode, page, FOTA, SMP, MQTT), pinned to a release tag.
     - name: g2labs-zephyr-node-core
       remote: grzegorz-grzeda
-      revision: v0.1.0
+      revision: v0.1.1

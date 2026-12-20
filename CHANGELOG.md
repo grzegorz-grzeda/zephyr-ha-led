@@ -5,6 +5,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-20
+
+### Fixed
+
+- An empty `ntp`, `user` or `fw_url` setting keeps "" after a restart instead of going back to its default (g2labs-zephyr-node-core v0.1.1, ISSUE-0012). The value is stored as one NUL byte; 0.20.x reads it as "", 0.21.0 keeps the default.
+
 ## [0.21.0] - 2026-12-19
 
 ### Changed
