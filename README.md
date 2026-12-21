@@ -10,7 +10,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 
 | Feature | How |
 |---|---|
-| Bootloader | MCUboot via sysbuild (swap using offset), downgrade prevention, **default development key** |
+| Bootloader | MCUboot via sysbuild (swap using offset), downgrade prevention, ECDSA P-256: boots only images signed with the production key `home-fw-signing-a` |
 | Setup | No Wi-Fi stored (first boot, factory reset): open AP `zled-<id>` with a captive portal; the configuration page sets Wi-Fi, MQTT and the rest |
 | Web page | All settings on `http://zled-<mac>.local/`, admin password (HTTP Basic), passwords write-only |
 | Wi-Fi | Zephyr `wifi_credentials` in settings (NVS); auto-connect at boot and after disconnect; DHCPv4; power save off (mains powered) |
@@ -27,12 +27,14 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Clock | SNTP (router's server from DHCP, else `pool.ntp.org`), POSIX time zone with daylight saving, real-time log timestamps |
 | Climate | Optional Sensirion SHT3x on I2C (GPIO6/7): temperature and humidity in HA, offsets, read interval |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
-| CI/CD | GitHub Actions: build and unit tests (`native_sim`) on every push and PR; tag `v*` → release with the signed app, MCUboot and an SPDX SBOM |
+| CI/CD | GitHub Actions: build and unit tests (`native_sim`) on every push and PR; tag `v*` → draft release (unsigned app and its imgtool arguments, dev-signed app, production and dev MCUboot, SPDX SBOM); the owner signs the app locally and publishes |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `node` (`node config`, `node clock`, `node diag`, `node fota`, `node web`) |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |
 
-> **Not for production.** Images are signed with MCUboot's public development key, SMP
-> is unauthenticated, MQTT and the configuration page are plain TCP/HTTP. Anyone on your network can flash the device.
+> **Not hardened.** SMP is unauthenticated, MQTT and the configuration page are plain
+> TCP/HTTP: anyone on your network can upload an image or change settings. MCUboot boots only
+> images signed with the production key `home-fw-signing-a`, whose private half never leaves
+> the owner's password manager. No secure boot or flash encryption yet.
 
 ## Build and flash
 
@@ -50,9 +52,18 @@ Fresh workspace (Zephyr SDK with the `riscv64-zephyr-elf` toolchain installed):
 mkdir zled-ws && cd zled-ws
 git clone https://github.com/grzegorz-grzeda/zephyr-ha-led
 west init -l zephyr-ha-led && west update && west blobs fetch hal_espressif
-west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild zephyr-ha-led -d build
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild zephyr-ha-led -d build \
+  -- -DSB_EXTRA_CONF_FILE=sysbuild-dev.conf
 west flash -d build --esp-device /dev/ttyACM0
 ```
+
+`sysbuild-dev.conf` makes the **dev/bench** variant: MCUboot trusts only MCUboot's public ECDSA
+development key and the app is signed with it. Anyone can sign images for that key: flash it
+on a bench board, never on a production Node. Without it you get the **production** build
+(`sysbuild.conf`): MCUboot trusts only the production key `home-fw-signing-a`
+(`keys/home-fw-signing-a.pub.pem`) and the app stays unsigned (`zephyr.signed.bin` carries a
+hash, no signature), with the imgtool arguments of its build in `zephyr/zephyr.imgtool-args`.
+It boots only once the owner has signed it (see Releases).
 
 Unit tests of the pure logic (progress bar, number parsing, boot policies, effects) and of
 zled's settings, Home Assistant Discovery and page tabs on the Node core run on the host, no
@@ -67,15 +78,64 @@ close enough Zephyr revision; if that workspace's manifest does not list the Nod
 `-- -DZEPHYR_EXTRA_MODULES=<path to g2labs-zephyr-node-core>` to `west build` and
 `-x ZEPHYR_EXTRA_MODULES=<path>` to `west twister`.
 
-Or take a release: `zephyr-ha-led-v*.signed.bin` for FOTA, `mcuboot-v*.bin` for USB at 0x0.
+Or take a release: `zephyr-ha-led-v*.signed.bin` for FOTA and `mcuboot-v*.bin` for USB at 0x0
+(production Nodes); `zephyr-ha-led-v*.dev-signed.bin` with `mcuboot-dev-v*.bin` for a bench board.
 
 ### Releases (CI/CD)
 
-`.github/workflows/build.yml` builds on every push and pull request. A `vX.Y.Z` tag must
-match `VERSION`; CI then builds, makes an SPDX SBOM (`west spdx`) and publishes a GitHub
-release with the signed app, MCUboot, the SBOM, `SHA256SUMS` and the tag's CHANGELOG
-section as notes. To release: bump `VERSION`, add the CHANGELOG section, commit, then
-`git tag vX.Y.Z && git push --tags`. Images are signed with the development key in CI too.
+`.github/workflows/build.yml` builds on every push and pull request: the production and the dev
+variant, the unit tests and the tests of `scripts/sign_release.py`. CI never holds the
+production key. A `vX.Y.Z` tag must match `VERSION`; CI then makes an SPDX SBOM
+(`west spdx`) and a **draft** GitHub release with the tag's CHANGELOG section as notes and:
+
+| Asset | What |
+|---|---|
+| `zephyr-ha-led-vX.Y.Z.bin` | the production build's app, unsigned: the payload the owner signs |
+| `zephyr-ha-led-vX.Y.Z.imgtool-args` | the `imgtool sign` arguments of that build, without `--key`, one per line |
+| `zephyr-ha-led-vX.Y.Z.dev-signed.bin` | the same payload signed with MCUboot's dev key (bench boards) |
+| `mcuboot-vX.Y.Z.bin`, `mcuboot-dev-vX.Y.Z.bin` | MCUboot trusting `home-fw-signing-a` (production) / the dev key (bench) |
+| `sbom-vX.Y.Z.spdx.tar.gz`, `SHA256SUMS` | SBOM, checksums |
+
+CI checks that the dev-signed image has the production build's header and payload (only the
+signature differs) and that the production MCUboot embeds exactly one key, the production key
+(`scripts/check_mcuboot_key.py`). The owner then runs `scripts/sign_release.py vX.Y.Z` (needs `gh`, the
+venv's `imgtool` and KeePassXC): it checks the assets against `SHA256SUMS`, exports the key
+from KeePassXC into `/dev/shm` (tmpfs only, removed on every exit path, no core dumps),
+checks it against
+`keys/home-fw-signing-a.pub.pem`, signs, verifies, compares the payload with the dev-signed
+image, uploads `zephyr-ha-led-vX.Y.Z.signed.bin` and publishes the draft after a y/N question.
+`--dry-run` signs and verifies locally and uploads nothing. Home Assistant reads
+`releases/latest`, which skips drafts: Nodes see a release only once it is signed and
+published.
+
+### From 0.x to 1.x: reflash MCUboot over USB
+
+1.0.0 replaced MCUboot's RSA development key with the production key `home-fw-signing-a`
+(ECDSA P-256). A 0.x MCUboot refuses 1.x images and a 1.x MCUboot refuses 0.x images, so FOTA
+cannot cross that line: each board needs MCUboot and the app over USB once. Settings (the
+`storage` partition) stay. Order for the 1.0.0 release:
+
+1. `scripts/sign_release.py v1.0.0` and answer **N** at the publish question: the draft now
+   holds the owner-signed image, Home Assistant still sees nothing.
+2. Take the files from the draft:
+   `gh release download v1.0.0 -p 'zephyr-ha-led-v1.0.0.signed.bin' -p 'mcuboot-v1.0.0.bin' -D zled-1.0.0`
+   (`mcuboot-v1.0.0.bin`, not `mcuboot-dev-...`).
+3. Move each board over USB (check the board first: `esptool read-mac`):
+
+   ```sh
+   esptool --chip esp32c6 --port /dev/ttyACM0 write-flash \
+     0x0 zled-1.0.0/mcuboot-v1.0.0.bin 0x20000 zled-1.0.0/zephyr-ha-led-v1.0.0.signed.bin
+   ```
+
+   Optional: `esptool --chip esp32c6 --port /dev/ttyACM0 erase-region 0x1e0000 0x1c0000`
+   clears slot 1, which may still hold an old 0.x image (it would never boot under the new
+   MCUboot, it only wastes the slot). Never `erase-flash`: it wipes the settings.
+4. When both boards run 1.0.0: `gh release edit v1.0.0 --draft=false`. After that, updates
+   go over FOTA again.
+
+A board still on 0.x that gets **Install** for 1.x (HA, `node fota`) is refused harmlessly:
+its MCUboot does not accept the image signature, erases slot 1 and keeps booting the running
+0.x image.
 
 ### No downgrades
 
@@ -83,7 +143,7 @@ MCUboot is built with `MCUBOOT_DOWNGRADE_PREVENTION` (the Node core's sysbuild d
 image in slot 1 older than the running one and keeps booting the current image. Same
 version passes (re-install); reverting a failed test boot still works. HTTP FOTA checks the
 version in the image header first and refuses older images without a reboot. The bootloader
-changes only over USB (`west flash`): FOTA updates the app, not MCUboot.
+changes only over USB (`west flash`, `esptool`): FOTA updates the app, not MCUboot.
 
 The UART console is on the CH343 USB port, 115200 baud.
 
@@ -479,10 +539,13 @@ HTTP is plain text: the token crosses your LAN unencrypted, like the admin passw
 
 ## FOTA from a PC (SMP/UDP)
 
-With [smpmgr](https://github.com/intercreate/smpmgr) (`pip install smpmgr`):
+With [smpmgr](https://github.com/intercreate/smpmgr) (`pip install smpmgr`). The image must be
+signed for the board's MCUboot: the bench variant's `zephyr.signed.bin` for a bench board, the
+release's owner-signed `zephyr-ha-led-vX.Y.Z.signed.bin` for a production Node.
 
 ```sh
-IMG=apps/zephyr-ha-led/build/zephyr-ha-led/zephyr/zephyr.signed.bin
+IMG=apps/zephyr-ha-led/build-dev/zephyr-ha-led/zephyr/zephyr.signed.bin   # bench board
+# IMG=zephyr-ha-led-vX.Y.Z.signed.bin                                    # production Node
 smpmgr --ip zled-<id>.local --mtu 1024 image upload $IMG
 smpmgr --ip zled-<id>.local image state-read          # note slot 1 hash
 smpmgr --ip zled-<id>.local image state-write <hash>  # mark for test

@@ -41,22 +41,65 @@ jobs:
           echo "VERSION file: $v, tag: ${GITHUB_REF_NAME}"
           test "v$v" = "${GITHUB_REF_NAME}"
 
-      - name: "Build (sysbuild: MCUboot + app)"
+      - name: "Production build (sysbuild: MCUboot trusting home-fw-signing-a + unsigned app)"
         run: west build -b "$BOARD" --sysbuild zephyr-ha-led -d build
+
+      - name: "Dev build (sysbuild-dev.conf: MCUboot trusting MCUboot's ECDSA dev key)"
+        run: >-
+          west build -b "$BOARD" --sysbuild zephyr-ha-led -d build-dev
+          -- -DSB_EXTRA_CONF_FILE=sysbuild-dev.conf
 
       - name: SBOM (SPDX)
         # CONFIG_BUILD_OUTPUT_META makes the build request the CMake file API itself.
         run: west spdx -d build/zephyr-ha-led -s build/spdx
 
       - name: Collect artifacts
+        # The production app goes out unsigned with the imgtool arguments of its build: the owner
+        # signs it (scripts/sign_release.py). The dev-signed app is the same payload signed
+        # with MCUboot's dev key, for a bench board running mcuboot-dev.
         run: |
           v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}END{print a"."b"."c}' zephyr-ha-led/VERSION)
+          app=build/zephyr-ha-led/zephyr
           mkdir dist
-          cp build/zephyr-ha-led/zephyr/zephyr.signed.bin "dist/zephyr-ha-led-v$v.signed.bin"
+          cp "$app/zephyr.bin" "dist/zephyr-ha-led-v$v.bin"
+          cp "$app/zephyr.imgtool-args" "dist/zephyr-ha-led-v$v.imgtool-args"
+          mapfile -t args < "$app/zephyr.imgtool-args"
+          python3 bootloader/mcuboot/scripts/imgtool.py sign "${args[@]}" \
+            --key bootloader/mcuboot/root-ec-p256.pem \
+            "$app/zephyr.bin" "dist/zephyr-ha-led-v$v.dev-signed.bin"
           cp build/mcuboot/zephyr/zephyr.bin "dist/mcuboot-v$v.bin"
+          cp build-dev/mcuboot/zephyr/zephyr.bin "dist/mcuboot-dev-v$v.bin"
           tar czf "dist/sbom-v$v.spdx.tar.gz" -C build/spdx .
           (cd dist && sha256sum * > SHA256SUMS)
           ls -l dist
+
+      - name: Check the release images
+        # Production and dev app: same header and payload, only the signature differs (the
+        # production build's own zephyr.signed.bin carries a hash, no signature); both builds
+        # give the same imgtool arguments. The production key must refuse the dev-signed image.
+        # The production MCUboot embeds exactly one key, the production key.
+        run: |
+          if grep -l "PRIVATE KEY" zephyr-ha-led/keys/*; then
+            echo "a private key in keys/"; exit 1
+          fi
+          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}END{print a"."b"."c}' zephyr-ha-led/VERSION)
+          imgtool="python3 bootloader/mcuboot/scripts/imgtool.py"
+          dev="dist/zephyr-ha-led-v$v.dev-signed.bin"
+          python3 zephyr-ha-led/scripts/mcuboot_image.py same-payload \
+            build/zephyr-ha-led/zephyr/zephyr.signed.bin "$dev"
+          diff build/zephyr-ha-led/zephyr/zephyr.imgtool-args \
+            build-dev/zephyr-ha-led/zephyr/zephyr.imgtool-args
+          $imgtool verify -k bootloader/mcuboot/root-ec-p256.pem "$dev"
+          if $imgtool verify -k zephyr-ha-led/keys/home-fw-signing-a.pub.pem "$dev"; then
+            echo "the production key accepts the dev-signed image"; exit 1
+          fi
+          grep -q '^CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256=y' build/mcuboot/zephyr/.config
+          grep -q '^CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=y' build/mcuboot/zephyr/.config
+          grep -q '^CONFIG_BOOT_SIGNATURE_KEY_FILE="[^,]*/keys/home-fw-signing-a.pub.pem"$' \
+            build/mcuboot/zephyr/.config
+          python3 zephyr-ha-led/scripts/check_mcuboot_key.py build/mcuboot/zephyr
+          grep -q '^CONFIG_BOOT_SIGNATURE_KEY_FILE="[^,]*/root-ec-p256.pem"$' \
+            build-dev/mcuboot/zephyr/.config
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -92,9 +135,26 @@ jobs:
           name: twister-out
           path: twister-out/twister*.xml
 
+  scripts:
+    # The release signing script (scripts/sign_release.py) with throwaway keys made by the
+    # tests, a fake gh and keepassxc-cli, and the real imgtool.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: imgtool (pinned with hashes)
+        run: pip install --require-hashes -r scripts/tests/requirements.txt
+
+      - name: Tests
+        run: python3 -m unittest discover -s scripts/tests -v
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, test]
+    needs: [build, test, scripts]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -115,14 +175,23 @@ jobs:
 
           ### Files
 
-          - `zephyr-ha-led-v*.signed.bin`: the app, for FOTA (Home Assistant **Install**, or SMP).
-          - `mcuboot-v*.bin`: the bootloader, for USB flashing at offset 0x0.
+          - `zephyr-ha-led-v*.signed.bin`: the app for FOTA (Home Assistant **Install**, or SMP),
+            signed by the owner with the production key `home-fw-signing-a`.
+          - `mcuboot-v*.bin`: the bootloader of production Nodes (trusts only `home-fw-signing-a`),
+            for USB flashing at offset 0x0.
+          - `zephyr-ha-led-v*.bin`, `zephyr-ha-led-v*.imgtool-args`: the unsigned app and the
+            imgtool arguments of its build, from which the owner made the signed image.
+          - `zephyr-ha-led-v*.dev-signed.bin`, `mcuboot-dev-v*.bin`: the same app signed with
+            MCUboot's public development key, and a bootloader trusting only that key: bench
+            boards only, never production Nodes.
           - `sbom-v*.spdx.tar.gz`: SBOM (SPDX 2.x) of the build.
-
-          Signed with MCUboot's **development key**: not for production.
           NOTES
 
-      - name: Publish
+      - name: Draft release
+        # A draft: Home Assistant reads releases/latest, which skips drafts. The owner signs
+        # the app and publishes the release with scripts/sign_release.py.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --title "$GITHUB_REF_NAME"
+          --notes-file notes.md --verify-tag

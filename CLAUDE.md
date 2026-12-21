@@ -19,16 +19,19 @@ Workspace: `~/zephyrproject` (west T2, this app at `apps/zephyr-ha-led`). Every 
 source .venv/bin/activate
 export ZEPHYR_SDK_INSTALL_DIR=~/zephyr-sdk-1.0.1
 M=~/projects/g2labs-zephyr-node-core   # the Node core module, at the commit west.yml pins
-west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build -- -DZEPHYR_EXTRA_MODULES=$M   # pristine build
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build -- -DZEPHYR_EXTRA_MODULES=$M   # pristine production build (app unsigned)
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build-dev -- -DZEPHYR_EXTRA_MODULES=$M -DSB_EXTRA_CONF_FILE=sysbuild-dev.conf   # dev/bench build
 west build -d apps/zephyr-ha-led/build                                                                      # incremental
-west flash -d apps/zephyr-ha-led/build          # USB: MCUboot + app, settings kept (rebuilds first if sources changed)
+west flash -d apps/zephyr-ha-led/build-dev      # bench board only: dev MCUboot + dev-signed app, settings kept (rebuilds first if sources changed)
 python3 apps/zephyr-ha-led/scripts/console.py --wait 3 "node diag" "node web"   # shell over USB serial
 ```
 
-- Tests: `west twister -T tests -p native_sim/native/64` (from the workspace: `-T apps/zephyr-ha-led/tests -x ZEPHYR_EXTRA_MODULES=$M`) runs `tests/unit` (ztest), also in CI; a release needs it green. They run under ASan and UBSan and stop at the first error. Pure logic lives in files with no kernel calls (`progress.c`, `tenths.c`, `policy.c`, `led_fx.c`, and the declarations `fields.c`, `ha.c`, `web_app.c` with fakes in `tests/unit/src/stubs.c`) so the tests build them; put new logic there and add a test with every change. `test_disc.c` and `test_web.c` compare Discovery and the page tabs to `zled_goldens.h` (zled v0.20.1). Wi-Fi, MQTT, HTTP serving and the LED driver still need hardware checks: see `docs/agents/development.md`.
+`west flash` of the production build (`build/`) writes the production MCUboot and an unsigned app it refuses: the board has no bootable app until an owner-signed image is written to slot 0. Never do that to iot-06/iot-11 unless the owner asked.
+
+- Tests: `python3 -m unittest discover -s scripts/tests` (signing script, needs the venv's imgtool; CI job `scripts`). `west twister -T tests -p native_sim/native/64` (from the workspace: `-T apps/zephyr-ha-led/tests -x ZEPHYR_EXTRA_MODULES=$M`) runs `tests/unit` (ztest), also in CI; a release needs it green. They run under ASan and UBSan and stop at the first error. Pure logic lives in files with no kernel calls (`progress.c`, `tenths.c`, `policy.c`, `led_fx.c`, and the declarations `fields.c`, `ha.c`, `web_app.c` with fakes in `tests/unit/src/stubs.c`) so the tests build them; put new logic there and add a test with every change. `test_disc.c` and `test_web.c` compare Discovery and the page tabs to `zled_goldens.h` (zled v0.20.1). Wi-Fi, MQTT, HTTP serving and the LED driver still need hardware checks: see `docs/agents/development.md`.
 - Lint: none configured; follow Zephyr style (tabs, 100 columns) as in `src/`.
 - FOTA without USB: `smpmgr --ip <ip> --timeout 5 --mtu 512 image upload ...` (flaky on weak Wi-Fi), or HA **Install** (HTTP from HA `/local/zled/`).
-- Release: bump `VERSION`, add the `CHANGELOG.md` section, commit, `git tag vX.Y.Z && git push origin main vX.Y.Z`. CI builds, makes the SBOM and publishes the GitHub release.
+- Release: bump `VERSION`, add the `CHANGELOG.md` section, commit, `git tag vX.Y.Z && git push origin main vX.Y.Z`. CI builds the production and bench variants, makes the SBOM and a draft release; the owner signs and publishes it with `scripts/sign_release.py vX.Y.Z` (`docs/agents/development.md`, Release).
 
 ## Architecture
 
@@ -42,7 +45,7 @@ Zephyr app for the MuseLab nanoESP32-C6 (ESP32-C6, 8 MB flash), MCUboot (swap us
 - `ha.c` HA entities (descriptors; the light as a raw Discovery hook with the full device block; climate sensors only with an SHT3x), command subscriptions and state publishers (`ha_*_changed()` marks them dirty).
 - `web_app.c` Identify on the Status tab, `/api/light` (`NODE_API_DEFINE`, bearer token from the Access tab or `node web token new`).
 - Planned reboots go through `node_reboot()`: MQTT `offline` first, log flushed. Do not call `sys_reboot` directly for them.
-- MCUboot stays RSA-2048 with the default dev key (`sysbuild.conf`): the field boards' MCUboot only boots that. Moving to ECDSA P-256 needs a USB MCUboot reflash.
+- MCUboot (from 1.0.0) is ECDSA P-256 and trusts only the production key `home-fw-signing-a` (`sysbuild.conf`, `keys/home-fw-signing-a.pub.pem`); the production build leaves the app unsigned (`sysbuild.cmake`) and the owner signs releases (`scripts/sign_release.py`). `sysbuild-dev.conf` is the bench variant with MCUboot's ECDSA dev key: never flash it on iot-06/iot-11. See `docs/agents/development.md`.
 
 More: `docs/README.md` (index), `docs/architecture/overview.md`, `docs/agents/development.md`. User docs: `README.md`.
 
@@ -52,5 +55,5 @@ More: `docs/README.md` (index), `docs/architecture/overview.md`, `docs/agents/de
 - Two physical boards exist: `404cca57c89c` (board LED, iot-06, 10.0.20.45) and `404cca57ca3c` (60-LED strip on GPIO22, iot-11, 10.0.20.49); both store `app/led_pin` 22. Check the MAC (`esptool read-mac`) before an erase.
 - Never `esptool erase-flash` a board unless the owner asked: it wipes its configuration and it can only be re-provisioned by the owner.
 - A temporary test image with auth bypassed (a patched local Node core checkout) must never be committed; restore the module before `west flash` of a real build (west rebuilds from the current sources).
-- Images are signed with MCUboot's public development key (ISSUE-0001): never call a build production-ready.
+- Never read, export or touch the production private key, and never run `scripts/sign_release.py` for real: signing and publishing are the owner's. Dev builds are signed with MCUboot's public dev key: never call them production-ready.
 - Keep `README.md`, `CHANGELOG.md`, `GLOSSARY.md` and `docs/` in step with every user-visible change. The owner's network docs (`~/projects/home-network`, `docs/services/mosquitto.md`, `docs/nodes/iot-06.md`, `iot-11.md`) list the firmware version per board.

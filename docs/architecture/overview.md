@@ -23,7 +23,7 @@ One Zephyr application on an ESP32-C6, booted by MCUboot. It drives WS2812 LEDs 
 | `0x1e0000` | 1792 KB | image-1: FOTA download slot |
 | `0x3b0000` | 192 KB | storage: settings (NVS): Wi-Fi credentials, `app/*`, `state/*` |
 
-MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image signature (development key, ISSUE-0001).
+MCUboot swaps using offset, rejects downgrades (ADR-0001) and checks the image signature: ECDSA P-256, only the production key `home-fw-signing-a` (from 1.0.0; the owner signs releases locally, `scripts/sign_release.py`). The bench variant (`sysbuild-dev.conf`) trusts MCUboot's public dev key instead.
 
 ## Modules
 
@@ -61,7 +61,7 @@ The Node core ([g2labs-zephyr-node-core](https://github.com/grzegorz-grzeda/g2la
 
 | Asset | Protection today | Gap |
 |---|---|---|
-| Firmware integrity | MCUboot signature check, downgrade prevention | public development key (ISSUE-0001) |
+| Firmware integrity | MCUboot signature check (production key `home-fw-signing-a`, ECDSA P-256), downgrade prevention | MCUboot itself not verified by ROM (ISSUE-0004); unauthenticated SMP upload (ISSUE-0005) |
 | Stored secrets | none (plain NVS) | flash encryption, secure boot (ISSUE-0004) |
 | Configuration page | HTTP Basic + login pause; CSRF token + Origin check; no framing; open to setup-AP clients only until an admin password is set | plain HTTP on the LAN (ISSUE-0003) |
 | MQTT | username/password | plain TCP, shared account per firmware (ISSUE-0003) |

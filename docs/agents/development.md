@@ -6,7 +6,7 @@ status: ready
 group: workflow
 related: [arch/overview, topic/history, SPEC-0001]
 created: 2026-12-08
-updated: 2026-12-19
+updated: 2026-12-21
 source: v0.1.0-v0.12.1 development sessions; Node core migration (module ISSUE-0009)
 ---
 
@@ -27,14 +27,23 @@ How to work on this firmware without breaking the owner's two boards: the comman
 ```bash
 cd ~/zephyrproject && source .venv/bin/activate && export ZEPHYR_SDK_INSTALL_DIR=~/zephyr-sdk-1.0.1
 M=~/projects/g2labs-zephyr-node-core
-west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build -- -DZEPHYR_EXTRA_MODULES=$M
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build -- -DZEPHYR_EXTRA_MODULES=$M                                        # production build
+west build -p -b esp32c6_devkitc/esp32c6/hpcore --sysbuild apps/zephyr-ha-led -d apps/zephyr-ha-led/build-dev -- -DZEPHYR_EXTRA_MODULES=$M -DSB_EXTRA_CONF_FILE=sysbuild-dev.conf  # dev/bench build
 west twister -T apps/zephyr-ha-led/tests -p native_sim/native/64 --enable-ubsan -x ZEPHYR_EXTRA_MODULES=$M
-west flash -d apps/zephyr-ha-led/build
+python3 -m unittest discover -s apps/zephyr-ha-led/scripts/tests -v   # sign_release.py, mcuboot_image.py
+west flash -d apps/zephyr-ha-led/build-dev    # bench boards only
 esptool --port /dev/ttyACM0 read-mac          # which board is on USB
 python3 apps/zephyr-ha-led/scripts/console.py --reset --wait 30 "node diag" "node web" "led count"
 ```
 
 `west flash` rebuilds first when sources changed: it flashes what the sources say *now*, not the last build (bit us once with a temporary test image). The esp32 runner has no `--skip-rebuild`.
+
+Two variants (1.0.0 on):
+
+- **Production build** (`sysbuild.conf`, the default): MCUboot trusts only the production key `home-fw-signing-a` (`keys/home-fw-signing-a.pub.pem`). Sysbuild would sign the app with the first `SB_CONFIG_BOOT_SIGNATURE_KEY_FILE` entry, which is public-only here, so `sysbuild.cmake` sees that and adds `sysbuild/unsigned_app.cmake` to the app's image configuration scripts (after sysbuild's own `MAIN_image_default.cmake`, so it wins in `.config.sysbuild`): `CONFIG_MCUBOOT_SIGNATURE_KEY_FILE=""`, `CONFIG_MCUBOOT_GENERATE_UNSIGNED_IMAGE=y`. `zephyr.signed.bin` then carries a SHA-256 TLV and no signature: it does not boot on a production MCUboot until the owner signs `zephyr.bin`. `west flash` of the production build therefore writes the production MCUboot and an app it refuses: the board has no bootable app until an owner-signed image is written to slot 0 (`esptool ... 0x20000 zephyr-ha-led-vX.Y.Z.signed.bin`). `CMakeLists.txt` writes the build's own `imgtool sign` arguments (from the post-build command `cmake/mcuboot.cmake` set up, `--key` dropped) to `zephyr/zephyr.imgtool-args`. The Node core warns "MCUboot signature type NONE" for this build: it reads `GENERATE_UNSIGNED_IMAGE` as no signature, but MCUboot is ECDSA here.
+- **Bench variant** (`-DSB_EXTRA_CONF_FILE=sysbuild-dev.conf`): MCUboot and the app use MCUboot's ECDSA dev key `root-ec-p256.pem`; the Node core compiles `"devkey":true` into the diagnostics, so this app's payload differs from the production build's. Release assets therefore sign the **production** payload with the dev key (`zephyr-ha-led-vX.Y.Z.dev-signed.bin`): a bench board runs exactly the bytes production Nodes get (and shows no `devkey`).
+
+Never `west flash` a dev build on `iot-06`/`iot-11`: it replaces their MCUboot with one that boots anything signed with the public dev key. The owner's Nodes get the release's `mcuboot-vX.Y.Z.bin` and owner-signed image (README, "From 0.x to 1.x").
 
 ## Boards
 
@@ -81,6 +90,7 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
 ## Release
 
 1. Bump `VERSION` (SemVer contract in `CLAUDE.md`), add the `CHANGELOG.md` section.
-2. Build and verify on a board.
-3. Commit to `main`, `git tag vX.Y.Z`, push both. CI checks the tag against `VERSION`, builds, makes the SBOM and publishes the release with notes from the changelog.
-4. Update the owner's network docs (`~/projects/home-network`): the version per board in `docs/services/mosquitto.md`, rebuild its site.
+2. Build and verify on a bench board (dev build).
+3. Commit to `main`, `git tag vX.Y.Z`, push both. CI checks the tag against `VERSION`, builds the production and bench variants, checks the dev-signed image has the production payload, makes the SBOM and creates a **draft** release (notes from the changelog): `zephyr-ha-led-vX.Y.Z.bin`, `.imgtool-args`, `.dev-signed.bin`, `mcuboot-vX.Y.Z.bin`, `mcuboot-dev-vX.Y.Z.bin`, SBOM, `SHA256SUMS`. No `.signed.bin`: that name is the owner-signed image Home Assistant downloads, and HA's `releases/latest` skips drafts.
+4. The owner signs and publishes, from the repo checkout with the venv active: `scripts/sign_release.py vX.Y.Z --dry-run` first if in doubt, then `scripts/sign_release.py vX.Y.Z`. It downloads the draft (`gh`), checks `SHA256SUMS`, runs `keepassxc-cli attachment-export --stdout <db> <entry> <attachment>` (the Flatpak's CLI; keepassxc-cli asks for the master password on the terminal, the script never sees it) into a 0600 file under `/dev/shm`, checks its public half against `keys/home-fw-signing-a.pub.pem`, signs with the published args, verifies, compares header and payload with the dev-signed image, wipes the key file (also on errors and Ctrl-C), uploads `zephyr-ha-led-vX.Y.Z.signed.bin` and the new `SHA256SUMS`, notes the key name and fingerprint in the release notes and publishes after `y`. Defaults: `~/Passwords.kdbx`, entry `home-fw-signing-a`, attachment `home-fw-signing-a.pem`; override with `--db`/`--entry`/`--attachment` or `ZLED_SIGN_DB`/`ZLED_SIGN_ENTRY`/`ZLED_SIGN_ATTACHMENT`. Agents never run it: the key is the owner's. For 1.0.0 answer N, move iot-06 and iot-11 over USB with the draft's files, then publish (README, "From 0.x to 1.x").
+5. Update the owner's network docs (`~/projects/home-network`): the version per board in `docs/services/mosquitto.md`, rebuild its site.

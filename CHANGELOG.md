@@ -5,6 +5,31 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: MCUboot now trusts only the production key `home-fw-signing-a`** (ECDSA P-256,
+  home-network ADR-0007/ADR-0009) instead of MCUboot's RSA-2048 development key; ECDSA and
+  downgrade prevention come from the Node core's sysbuild defaults. A 0.x MCUboot refuses 1.x
+  images and a 1.x MCUboot refuses 0.x images: move each board once over USB
+  (`mcuboot-v1.0.0.bin` at 0x0, the signed app at 0x20000; README, "From 0.x to 1.x").
+  Settings stay.
+- Releases are signed by the owner, not by CI. A tag makes a **draft** release with the
+  unsigned app (`zephyr-ha-led-vX.Y.Z.bin`), the `imgtool sign` arguments of its build
+  (`.imgtool-args`), the same app signed with MCUboot's ECDSA dev key (`.dev-signed.bin`), the
+  production and dev MCUboot (`mcuboot-vX.Y.Z.bin`, `mcuboot-dev-vX.Y.Z.bin`), the SBOM and
+  `SHA256SUMS`. `scripts/sign_release.py vX.Y.Z` (key from KeePassXC, held in `/dev/shm` only
+  while signing) adds `zephyr-ha-led-vX.Y.Z.signed.bin` and publishes. Home Assistant sees a
+  release only once it is published.
+
+### Added
+
+- Dev/bench build variant `sysbuild-dev.conf` (MCUboot's ECDSA dev key), built by CI.
+- `zephyr/zephyr.imgtool-args` in every build: the imgtool arguments of `zephyr.signed.bin`.
+- `scripts/mcuboot_image.py same-payload`: CI check that two images differ only in the
+  signature. `scripts/check_mcuboot_key.py`: CI check that the production MCUboot embeds
+  exactly one key, the production key. Tests of the signing scripts (`scripts/tests`, CI job
+  `scripts`, imgtool pinned with hashes in `scripts/tests/requirements.txt`).
+
 ## [0.21.1] - 2026-12-20
 
 ### Fixed

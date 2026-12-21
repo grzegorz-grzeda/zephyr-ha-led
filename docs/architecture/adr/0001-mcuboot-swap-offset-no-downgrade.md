@@ -6,7 +6,7 @@ status: done
 group: firmware
 related: [arch/overview]
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-21
 source: decided in development (v0.1.0, v0.9.0)
 ---
 
@@ -29,3 +29,7 @@ MCUboot via sysbuild, swap using offset (no scratch partition), signature check,
 ## Update (Node core migration)
 
 The Node core's sysbuild defaults now add `CONFIG_MCUBOOT_DOWNGRADE_PREVENTION` (zled's `sysbuild/mcuboot.conf` is gone; the MCUboot configuration is unchanged) and its HTTP FOTA refuses older images (zled's `fota.c` moved there). zled keeps RSA-2048 with the development key (`sysbuild.conf`), which the boards' MCUboot requires.
+
+## Update 2026-12-21 (1.0.0, production key)
+
+MCUboot is ECDSA P-256 (the Node core's sysbuild default) and trusts only the production key `home-fw-signing-a` (home-network ADR-0009; ISSUE-0001); the RSA-2048 development key above is gone from production builds. The app is built unsigned and the owner signs each release (`scripts/sign_release.py`). The bench variant (`sysbuild-dev.conf`) trusts MCUboot's ECDSA dev key. Swap mode, partitions and downgrade prevention are unchanged; the key change needs the one-time USB reflash (MAJOR, README "From 0.x to 1.x").

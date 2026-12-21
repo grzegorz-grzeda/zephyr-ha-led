@@ -1,2 +1,7 @@
 build/
+build-dev/
 twister-out*/
+__pycache__/
+# Keys: only public halves belong in this repo (keys/*.pub.pem). Never a private key.
+*.pem
+!keys/*.pub.pem

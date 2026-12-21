@@ -4,7 +4,7 @@ type: topic
 title: Documentation index
 status: ready
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-21
 ---
 
 # Documentation index
@@ -49,8 +49,9 @@ Start with [CLAUDE.md](../CLAUDE.md) (project profile, rules), then [agents/deve
 | id | title | status | one line |
 |---|---|---|---|
 | [SPEC-0001](specs/0001-production-readiness-baseline.md) | Production readiness baseline | ready | What must hold before the device is sold (CRA) |
-| &nbsp;&nbsp;[ISSUE-0001](issues/0001-own-signing-key.md) | Sign images with an own key held by CI | ready | Replace the MCUboot dev key |
+| &nbsp;&nbsp;[ISSUE-0001](issues/0001-own-signing-key.md) | Sign images with an own key (owner-signed, ADR-0009) | in-progress | Production key `home-fw-signing-a` in MCUboot (1.0.0); boards still to move over USB |
 | &nbsp;&nbsp;[ISSUE-0002](issues/done-0002-unit-tests-in-ci.md) | Unit tests on native_sim, run by twister in CI | done | ztest on native_sim in CI: TZ, form, FOTA header, LED effects, parsing |
 | &nbsp;&nbsp;[ISSUE-0003](issues/0003-tls-and-device-identity.md) | TLS for MQTT and the configuration page, per-device MQTT identity | ready | No plaintext secrets on the LAN |
 | &nbsp;&nbsp;[ISSUE-0004](issues/0004-secure-boot-flash-encryption.md) | Secure boot and flash encryption on a spare board | ready | Needs ISSUE-0001 |
 | &nbsp;&nbsp;[ISSUE-0005](issues/0005-authenticated-image-upload.md) | No unauthenticated image upload over SMP | ready | Close mcumgr upload path |
+| &nbsp;&nbsp;[ISSUE-0006](issues/0006-build-provenance.md) | Build provenance checked before the owner signs | ready | Attested CI assets, `gh attestation verify` before the key export |
