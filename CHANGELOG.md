@@ -5,6 +5,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-22
+
 ### Changed
 
 - **Breaking: MCUboot now trusts only the production key `home-fw-signing-a`** (ECDSA P-256,
