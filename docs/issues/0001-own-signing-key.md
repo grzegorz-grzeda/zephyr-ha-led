@@ -24,7 +24,7 @@ private key, the owner signs each release locally. Release 1.0.0.
 - [x] CI never holds the private key; the owner signs with `scripts/sign_release.py` (draft release, owner-signed image, then publish).
 - [x] Key handling is in home-network ADR-0009 and `SECURITY.md` (rotation or leak: a new key `home-fw-signing-b` and a USB reflash of MCUboot on every Node).
 - [x] On one board after the USB move, FOTA of the dev-signed image is refused, and the owner-signed image boots and confirms. (2026-12-22, iot-06: a dev-signed 1.0.0+1 over SMP marked for test was refused by MCUboot, slot 1 erased; the owner-signed 1.0.0 over HTTP FOTA swapped, booted and confirmed after MQTT.)
-- [ ] iot-06 and iot-11 moved over USB to `mcuboot-v1.0.0.bin` plus the owner-signed 1.0.0.
+- [x] iot-06 and iot-11 moved over USB to `mcuboot-v1.0.0.bin` plus the owner-signed 1.0.0. (2026-12-22; both online, image confirmed.)
 
 ## Test plan
 
