@@ -182,10 +182,17 @@ static void offset_changed(const struct node_field *f)
 
 static void sensor_note(struct node_html *out)
 {
-	node_html_printf(out, "<p>%s</p>",
-			 climate_present() ? "SHT3x found."
-					   : "No SHT3x found at boot (I2C: SDA GPIO6, SCL GPIO7, "
-					     "address 0x44 or 0x45).");
+	const char *th = climate_name();
+	bool p = climate_has_pressure();
+
+	if (th) {
+		node_html_printf(out, "<p>%s%s found.</p>", th, p ? " and BMP280" : "");
+	} else if (p) {
+		node_html_printf(out, "<p>BMP280 found (pressure only).</p>");
+	} else {
+		node_html_printf(out, "<p>No sensor found at boot (I2C: SDA GPIO6, SCL GPIO7; SHT3x "
+				      "0x44/0x45, AHT20 0x38, BMP280 0x76/0x77).</p>");
+	}
 }
 
 NODE_FIELDS_DEFINE_NOTE(app_g70_sensor, "Sensor", "Temperature and humidity", NODE_FG_GRID,

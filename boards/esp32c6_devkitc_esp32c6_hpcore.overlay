@@ -8,9 +8,10 @@
  * 15), JTAG (4-7), USB (12, 13), UART0 (16, 17), flash (24-30) pins, and
  * none used by the board's SPI2/I2C0 (2, 6, 7, 10).
  *
- * Optional SHT3x temperature/humidity sensor on I2C0 (SDA GPIO6, SCL GPIO7,
- * the board's default pins), at 0x44 (ADDR low) or 0x45: both are declared,
- * the app uses whichever answers at boot.
+ * Optional climate sensors on I2C0 (SDA GPIO6, SCL GPIO7, the board's default
+ * pins), all declared, the app uses whichever answer at boot (SPEC-0002):
+ * SHT3x at 0x44 (ADDR low) or 0x45, AHT20 at 0x38 (temperature/humidity),
+ * BMP280 at 0x76 or 0x77 (pressure; Zephyr's BME280 driver reads it).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -65,6 +66,21 @@
 	sht3x_45: sht3xd@45 {
 		compatible = "sensirion,sht3xd";
 		reg = <0x45>;
+	};
+
+	aht20_38: aht20@38 {
+		compatible = "aosong,aht20";
+		reg = <0x38>;
+	};
+
+	bmp280_76: bme280@76 {
+		compatible = "bosch,bme280";
+		reg = <0x76>;
+	};
+
+	bmp280_77: bme280@77 {
+		compatible = "bosch,bme280";
+		reg = <0x77>;
 	};
 };
 

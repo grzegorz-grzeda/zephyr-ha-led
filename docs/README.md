@@ -4,7 +4,7 @@ type: topic
 title: Documentation index
 status: ready
 created: 2026-12-08
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Documentation index
@@ -55,3 +55,10 @@ Start with [CLAUDE.md](../CLAUDE.md) (project profile, rules), then [agents/deve
 | &nbsp;&nbsp;[ISSUE-0004](issues/0004-secure-boot-flash-encryption.md) | Secure boot and flash encryption on a spare board | ready | Needs ISSUE-0001 |
 | &nbsp;&nbsp;[ISSUE-0005](issues/0005-authenticated-image-upload.md) | No unauthenticated image upload over SMP | ready | Close mcumgr upload path |
 | &nbsp;&nbsp;[ISSUE-0006](issues/0006-build-provenance.md) | Build provenance checked before the owner signs | ready | Attested CI assets, `gh attestation verify` before the key export |
+
+### sensors
+
+| id | title | status | one line |
+|---|---|---|---|
+| [SPEC-0002](specs/0002-aht20-bmp280-climate.md) | AHT20 + BMP280 climate module | in-progress | AHT20 for T/RH, BMP280 for pressure, same image |
+| &nbsp;&nbsp;[ISSUE-0007](issues/0007-aht20-bmp280-climate.md) | Read an AHT20 and a BMP280, publish pressure | in-progress | Drivers, climate JSON, HA Pressure entity |

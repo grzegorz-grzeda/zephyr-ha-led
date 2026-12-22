@@ -14,7 +14,8 @@
  *   <base>/boot             light at power-on: off, on or last (retained), .../set from HA
  *   <base>/max              output cap in % (retained), .../set from HA
  *   <base>/identify         PRESS from HA: blink white for 2 s
- *   <base>/climate          {"temperature":21.4,"humidity":45.2} (retained), with an SHT3x
+ *   <base>/climate          {"temperature":21.4,"humidity":45.2,"pressure":1013.2} (retained),
+ *                           the readings there are (SHT3x/AHT20, BMP280)
  *
  * Settings from HA go through node_config_set(): stored, then applied by the Field's hook.
  * No kernel or driver calls of its own: tests/unit builds it.
@@ -104,7 +105,8 @@ static int light_disc(struct node_mqtt_disc *d)
 }
 NODE_MQTT_DISCOVERY_DEFINE(a00_light, light_disc);
 
-/* Temperature and humidity: only with an SHT3x found at boot. */
+/* Temperature and humidity: only with an SHT3x or AHT20 found at boot; pressure only with a
+ * BMP280 (SPEC-0002). */
 static const struct node_entity temperature = {
 	.component = "sensor", .suffix = "temperature", .name = "Temperature",
 	.extra = "\"device_class\":\"temperature\",\"unit_of_measurement\":\"°C\","
@@ -116,14 +118,24 @@ static const struct node_entity humidity = {
 		 "\"state_class\":\"measurement\",\"suggested_display_precision\":1",
 	.state = "climate", .value_template = "{{ value_json.humidity }}"};
 
+static const struct node_entity pressure = {
+	.component = "sensor", .suffix = "pressure", .name = "Pressure",
+	.extra = "\"device_class\":\"atmospheric_pressure\",\"unit_of_measurement\":\"hPa\","
+		 "\"state_class\":\"measurement\",\"suggested_display_precision\":1",
+	.state = "climate", .value_template = "{{ value_json.pressure }}"};
+
 static int climate_disc(struct node_mqtt_disc *d)
 {
-	if (!climate_present()) {
-		return 0;
-	}
-	int rc = node_mqtt_disc_entity(d, &temperature);
+	int rc = 0;
 
-	return rc ?: node_mqtt_disc_entity(d, &humidity);
+	if (climate_present()) {
+		rc = node_mqtt_disc_entity(d, &temperature);
+		rc = rc ?: node_mqtt_disc_entity(d, &humidity);
+	}
+	if (climate_has_pressure()) {
+		rc = rc ?: node_mqtt_disc_entity(d, &pressure);
+	}
+	return rc;
 }
 NODE_MQTT_DISCOVERY_DEFINE(a10_climate, climate_disc);
 
@@ -153,14 +165,10 @@ NODE_MQTT_PUBLISHER_DEFINE(ha_pub_settings, publish_settings);
 static int publish_climate(void)
 {
 	struct climate c = climate_get();
-	char t[12], h[12];
 
-	if (!c.ok) {
+	if (climate_json(out, sizeof(out), &c) <= 0) {
 		return 0;
 	}
-	climate_format(t, sizeof(t), c.t);
-	climate_format(h, sizeof(h), c.h);
-	snprintf(out, sizeof(out), "{\"temperature\":%s,\"humidity\":%s}", t, h);
 	return node_mqtt_publish("climate", out, true);
 }
 NODE_MQTT_PUBLISHER_DEFINE(ha_pub_climate, publish_climate);

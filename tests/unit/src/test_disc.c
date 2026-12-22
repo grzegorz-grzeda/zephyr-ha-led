@@ -179,7 +179,7 @@ ZTEST(zled_disc, test_app_discovery_without_climate_sensor_leaves_out_temperatur
 {
 	collect(false);
 	for (size_t i = 0; i < ARRAY_SIZE(zg_climate_topics); i++) {
-		zassert_is_null(published(zg_climate_topics[i]), "%s without an SHT3x",
+		zassert_is_null(published(zg_climate_topics[i]), "%s without a T/RH sensor",
 				zg_climate_topics[i]);
 	}
 	check_set(false);
@@ -250,4 +250,45 @@ ZTEST(zled_disc, test_app_subscriptions_are_zleds_command_topics)
 	zassert_equal(n, want, "%zu subscriptions, zled had %zu", n, want);
 }
 
-ZTEST_SUITE(zled_disc, NULL, NULL, NULL, NULL, NULL);
+/* SPEC-0002: Pressure only with a BMP280; Temperature/Humidity as zled's goldens. */
+static const char zg_pressure_topic[] = "homeassistant/sensor/zled_404cca57c89c_pressure/config";
+
+ZTEST(zled_disc, test_pressure_entity_only_with_a_bmp280)
+{
+	const char *p;
+
+	collect(true);
+	zassert_is_null(published(zg_pressure_topic), "Pressure without a BMP280");
+
+	zled_test_pressure = true;
+	collect(true);
+	p = published(zg_pressure_topic);
+	zassert_not_null(p, "no Pressure with a BMP280");
+	zassert_not_null(strstr(p, "\"device_class\":\"atmospheric_pressure\""), "%s", p);
+	zassert_not_null(strstr(p, "\"unit_of_measurement\":\"hPa\""), "%s", p);
+	zassert_not_null(strstr(p, "\"state_class\":\"measurement\""), "%s", p);
+	zassert_not_null(strstr(p, "\"unique_id\":\"zled_404cca57c89c_pressure\""), "%s", p);
+	zassert_not_null(strstr(p, "value_json.pressure"), "%s", p);
+	for (size_t i = 0; i < ARRAY_SIZE(zg_climate_topics); i++) {
+		zassert_not_null(published(zg_climate_topics[i]), "%s", zg_climate_topics[i]);
+	}
+}
+
+ZTEST(zled_disc, test_bmp280_alone_gives_pressure_but_no_temperature_or_humidity)
+{
+	zled_test_pressure = true;
+	collect(false);
+	zassert_not_null(published(zg_pressure_topic));
+	for (size_t i = 0; i < ARRAY_SIZE(zg_climate_topics); i++) {
+		zassert_is_null(published(zg_climate_topics[i]), "%s", zg_climate_topics[i]);
+	}
+}
+
+static void reset_sensors(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	zled_test_pressure = false;
+	zled_test_climate_name = NULL;
+}
+
+ZTEST_SUITE(zled_disc, NULL, NULL, reset_sensors, reset_sensors, NULL);

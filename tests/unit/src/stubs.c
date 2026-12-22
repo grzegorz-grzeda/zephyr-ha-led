@@ -13,10 +13,25 @@
 #include "stubs.h"
 
 bool zled_test_climate_present;
+const char *zled_test_climate_name;
+bool zled_test_pressure;
 
 bool climate_present(void)
 {
 	return zled_test_climate_present;
+}
+
+const char *climate_name(void)
+{
+	if (!zled_test_climate_present) {
+		return NULL;
+	}
+	return zled_test_climate_name ? zled_test_climate_name : "SHT3x";
+}
+
+bool climate_has_pressure(void)
+{
+	return zled_test_pressure;
 }
 
 struct climate climate_get(void)

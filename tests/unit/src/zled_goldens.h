@@ -321,8 +321,10 @@ static const char zg_tab_relays_def[] =
 	"400 value=0><small>0 = never</small></label></div></div>";
 
 static const char zg_tab_sensor_def[] =
-	"<div class=c><h2>Temperature and humidity</h2><p>No SHT3x found at boot (I2C: SD"
-	"A GPIO6, SCL GPIO7, address 0x44 or 0x45).</p><div class=g><label>Read every (s)"
+	/* SPEC-0002: the note lists every chip zled looks for (was "No SHT3x found ..."). */
+	"<div class=c><h2>Temperature and humidity</h2><p>No sensor found at boot (I2C: SD"
+	"A GPIO6, SCL GPIO7; SHT3x 0x44/0x45, AHT20 0x38, BMP280 0x76/0x77).</p><div clas"
+	"s=g><label>Read every (s)"
 	"<input type=number name=th_interval min=10 max=3600 value=30></label><label>Temp"
 	"erature offset (°C)<input type=number name=t_offset value=0.0 min=-10.0 max=10."
 	"0 step=0.1 required><small>Added to the reading; a sensor near the board reads w"

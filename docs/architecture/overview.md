@@ -37,9 +37,9 @@ The Node core ([g2labs-zephyr-node-core](https://github.com/grzegorz-grzeda/g2la
 | `web_app.c` | Identify on the Status tab, HTTP API `/api/light` (`NODE_API_DEFINE`, bearer token) |
 | `state.c` | Saved light and relay state, written 3 s after the last change |
 | `led.c` | WS2812 over I2S, 22 effects (Progress bar included) on a speed-scaled clock, HSV fades, gamma, output cap, LED count (ADR-0005) |
-| `climate.c` | Optional SHT3x on I2C0: periodic single-shot reads, offsets, `climate` shell, temperature and humidity in the diagnostics |
+| `climate.c` | Optional SHT3x or AHT20 (temperature, humidity) and BMP280 (pressure) on I2C0, found at boot: periodic single-shot reads, offsets, `climate` shell, readings in the diagnostics (SPEC-0002) |
 | `progress.c` | Progress bar math and parsing, no Zephyr dependencies (host-testable) |
-| `tenths.c` | Tenths as text (`-1.5`), climate readings and offsets; unit-tested |
+| `tenths.c` | Tenths as text (`-1.5`), climate readings and offsets, the `climate` JSON; unit-tested |
 | `policy.c` | Boot policies (off/on/last) of the light and relays; unit-tested |
 | `led_fx.c` | Effect engine of `led.c`: pixels from `struct fx`, output math (gamma, cap), color fades; unit-tested |
 | `light_json.c` | The light's JSON: commands (MQTT `set`, HTTP API) and state |
@@ -47,7 +47,7 @@ The Node core ([g2labs-zephyr-node-core](https://github.com/grzegorz-grzeda/g2la
 
 ## Threads and timing
 
-- System work queue: LED rendering (30 ms tick; a 300-LED frame blocks it for about 10 ms), relay timers, state saving, button work, SHT3x reads (about 16 ms each). Fed to the task watchdog every second (10 s deadline).
+- System work queue: LED rendering (30 ms tick; a 300-LED frame blocks it for about 10 ms), relay timers, state saving, button work, climate reads (SHT3x about 16 ms, AHT20 about 80 ms, BMP280 forced about 40 ms). Fed to the task watchdog every second (10 s deadline).
 - Clock thread (Node core): waits for an address, syncs (2 s per server address), sleeps an hour or until `node clock sync`.
 - Node core: MQTT thread (watchdog 300 s; zled's subscriptions, Discovery hooks and publishers run there), FOTA thread (60 s), HTTP server thread (page, `/api/light`, Field `on_change` hooks of a page save), captive DNS thread (setup mode only), shell.
 

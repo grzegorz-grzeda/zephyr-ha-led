@@ -6,7 +6,7 @@ status: ready
 group: workflow
 related: [arch/overview, topic/history, SPEC-0001]
 created: 2026-12-08
-updated: 2026-12-21
+updated: 2026-12-22
 source: v0.1.0-v0.12.1 development sessions; Node core migration (module ISSUE-0009)
 ---
 
@@ -63,7 +63,7 @@ Both have the owner's Wi-Fi, MQTT and admin passwords stored. Erasing flash wipe
   - attack cases must be 403: no `csrf` field, wrong token, `Origin: http://evil.example`, a foreign `Referer`, a look-alike origin, a token from before a reboot;
   - a good POST (`Origin: http://<ip>`) gives 200 "Saved", the device reboots and reconnects to Wi-Fi and MQTT (proves the secrets were kept).
 - **Setup mode**: `node web setup` on the shell opens the AP without erasing anything (reboots after 15 min). The PC has no Wi-Fi: the phone flow is the owner's test.
-- **Climate**: no board has an SHT3x yet; without one `climate` prints `no SHT3x` and HA gets no climate entities. With one (GPIO6/7, restart after connecting) `climate` prints a reading and `zled/<id>/climate` follows every `app/th_interval` s.
+- **Climate**: without a sensor `climate` prints `no climate sensor` and HA gets no climate entities (without an AHT20 its driver logs "Failed to initialize status register." at boot: expected). With the AHT20 + BMP280 module (GPIO6/7, 3V3, restart after connecting) the log shows `AHT20 at aht20@38` and `BMP280 at bme280@7x`, `climate` prints both lines, `zled/<id>/climate` carries temperature, humidity and pressure every `app/th_interval` s and HA gets Pressure (SPEC-0002).
 - **Clock**: about 15 s after boot the log shows `<local time> from <server>`; `node clock` prints the time and the last sync, `node diag` has `"time"` and `"synced"`. `node clock tz bogus` must be refused. The TZ code and its glibc vectors are the Node core's.
 - **Settings over SMP**: the Node core's `scripts/smp_setting.py <ip> fade_ms <current value>` stores and applies at once (`node config get fade_ms`); `pass`, `api_token`, `led_pin 5`, `tz bogus` must give `EACCESSDENIED`. A long value: `smp_setting.py <ip> fw_url <current url>` (the URL from `node config get fw_url`, up to 127 characters) must store; `node config get fw_url` on the console then shows it unchanged (SMP reads are refused; SMP value length 128, as zled). Write only values the board already has, unless the owner asked for a change.
 - **Offline before restart**: with the serial console open, `smpmgr --ip <ip> os reset` must log `restart: requested over SMP`, then `told the broker: offline`, then the reboot.

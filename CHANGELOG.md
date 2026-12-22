@@ -5,6 +5,14 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+### Added
+
+- **AHT20 and BMP280 climate sensors** (SPEC-0002, ISSUE-0007), e.g. the common AHT20 + BMP280
+  board, on the same I2C pins (GPIO6/7), found at boot. Temperature and humidity come from an
+  SHT3x if fitted, else the AHT20 (same entities and `unique_id`s); a BMP280 adds the
+  **Pressure** sensor in HA (`zled_<id>_pressure`, hPa) and `"pressure"` in
+  `zled/<id>/climate` and the diagnostics. The Sensor tab and `climate` name the chips found.
+
 ## [1.0.0] - 2026-12-22
 
 ### Changed

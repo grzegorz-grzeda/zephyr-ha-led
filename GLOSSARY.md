@@ -11,7 +11,7 @@
 - **Progress**: a 0-100 % value (one decimal) shown by the Progress effect as a bar along the strip, its edge LED partly lit and pulsing until 100 %.
 - **HTTP API**: `/api/light` on the device's web server, the light's JSON over HTTP for scripts.
 - **API token**: the HTTP API's secret (`app/api_token`, 32 hex characters, sent as `Authorization: Bearer`); shown once when made, the API is off without one.
-- **Climate sensor**: the optional SHT3x temperature and humidity sensor on I2C; its offsets are added to every reading.
+- **Climate sensor**: the optional sensors on I2C: SHT3x or AHT20 for temperature and humidity (their offsets are added to every reading), BMP280 for pressure.
 - **Wall clock**: real date and time from SNTP; unknown after a boot until the first sync (no battery-backed clock).
 - **Time zone**: `app/tz`, a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3` (offset and daylight-saving rule).
 - **Default fade**: the transition used when a command gives none (`app/fade_ms`).

@@ -25,7 +25,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | Updates | HA update entity: installed version vs. the latest GitHub release, **Install** downloads it over HTTP from HA; HA Restart button |
 | LED | `led_strip` API, WS2812 over I2S; one build for the board's LED (GPIO8) or a strip on GPIO22 or another free pin (up to 300 LEDs), pin and length set at runtime |
 | Clock | SNTP (router's server from DHCP, else `pool.ntp.org`), POSIX time zone with daylight saving, real-time log timestamps |
-| Climate | Optional Sensirion SHT3x on I2C (GPIO6/7): temperature and humidity in HA, offsets, read interval |
+| Climate | Optional sensors on I2C (GPIO6/7): SHT3x or AHT20 (temperature, humidity), BMP280 (pressure) in HA, offsets, read interval |
 | Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
 | CI/CD | GitHub Actions: build and unit tests (`native_sim`) on every push and PR; tag `v*` → draft release (unsigned app and its imgtool arguments, dev-signed app, production and dev MCUboot, SPDX SBOM); the owner signs the app locally and publishes |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `node` (`node config`, `node clock`, `node diag`, `node fota`, `node web`) |
@@ -206,7 +206,7 @@ settings write string app/led_pin 8          # LED data pin: 8 (board LED), 22, 
 settings write string app/led_count 1        # LEDs on the data pin, 1 = a single LED
 settings write string app/fx_speed 100       # effect speed, 10-400 %
 settings write string app/fx_reverse 0       # 1 = effects run from the other end
-settings write string app/th_interval 30     # SHT3x read interval, 10-3600 s
+settings write string app/th_interval 30     # climate read interval, 10-3600 s
 settings write string app/t_offset 0         # added to the temperature, tenths of °C (-15 = -1.5)
 settings write string app/h_offset 0         # added to the humidity, tenths of %RH
 settings write string app/ntp pool.ntp.org  # asked when DHCP offers no NTP server; empty = none
@@ -480,8 +480,9 @@ HA's 100 % then gives 30 % of the current. A lit LED never rounds down to dark.
 | `zled/<id>/max/set` | in | percent |
 | `homeassistant/button/zled_<id>_identify/config` | out, retained | HA discovery |
 | `zled/<id>/identify` | in | `PRESS`: blink white for 2 s |
-| `homeassistant/sensor/zled_<id>_{temperature,humidity}/config` | out, retained | HA discovery, only with an SHT3x |
-| `zled/<id>/climate` | out, retained | `{"temperature":21.4,"humidity":45.2}`, every read interval |
+| `homeassistant/sensor/zled_<id>_{temperature,humidity}/config` | out, retained | HA discovery, only with an SHT3x or AHT20 |
+| `homeassistant/sensor/zled_<id>_pressure/config` | out, retained | HA discovery, only with a BMP280 |
+| `zled/<id>/climate` | out, retained | `{"temperature":21.4,"humidity":45.2,"pressure":1013.2}` (the readings there are), every read interval |
 | `zled/<id>/update/install` | in | `install`: HTTP FOTA from `app/fw_url` |
 | `zled/latest` | in (HA), retained | latest release, e.g. `0.7.0` |
 | `homeassistant/button/zled_<id>_restart/config` | out, retained | HA discovery |
@@ -590,7 +591,7 @@ image, so this adds no new access, only an easier one.
 | 18, 19, 20, 21 | Relay 1-4 (SSR inputs, active high, 3.3 V) |
 | 22 | WS2812 strip data (pin "22"), when chosen as the data pin; strip 5 V and GND to the board's 5V and GND or its own supply |
 | 0, 1, 2, 3, 10, 11, 23 | other choices for the LED data pin |
-| 6, 7 | I2C0 SDA, SCL: optional SHT3x temperature/humidity sensor |
+| 6, 7 | I2C0 SDA, SCL: optional climate sensors (SHT3x, AHT20, BMP280) |
 | 16, 17 | UART0 console (CH343) |
 
 Relays avoid strapping (4, 5, 8, 9, 15), JTAG (4-7), USB (12, 13), UART0 (16, 17),
@@ -625,9 +626,15 @@ USB gives. Cap the output (**Maximum output**, `led max 20`) or feed the strip f
 own 5 V supply with the grounds joined. Do not wire a strip to pin 9: it is the BOOT
 button and a strapping pin.
 
-## Temperature and humidity (SHT3x)
+## Temperature, humidity and pressure
 
-An optional Sensirion SHT3x (SHT30/31/35 breakout) on I2C:
+Optional sensors on I2C, looked for at boot:
+
+- temperature and humidity: a Sensirion SHT3x (SHT30/31/35 breakout, 0x44 or 0x45) or an
+  Aosong AHT20 (0x38); with both, the SHT3x is used;
+- pressure: a Bosch BMP280 (0x76 or 0x77).
+
+The common AHT20 + BMP280 board carries both on one bus. Wiring, for any of them:
 
 | Sensor | Board |
 |---|---|
@@ -636,16 +643,19 @@ An optional Sensirion SHT3x (SHT30/31/35 breakout) on I2C:
 | SDA | GPIO6 |
 | SCL | GPIO7 |
 
-Address 0x44 (ADDR to GND, most breakouts) or 0x45; the firmware tries both. Most
-breakouts carry pull-up resistors; a bare sensor needs 4.7 kΩ from SDA and SCL to 3V3.
-The sensor is looked for **at boot**: connect it, then restart.
+The firmware tries every address above. Most breakouts carry pull-up resistors; a bare
+sensor needs 4.7 kΩ from SDA and SCL to 3V3. Sensors are looked for **at boot**: connect
+them, then restart. The Sensor tab names the chips found.
 
-With a sensor, Home Assistant gets **Temperature** and **Humidity** on the device; the
-Status tab shows both. It is read every `app/th_interval` seconds (default 30) in single-shot
-mode, so it does not warm itself. A sensor close to the board reads warm: keep it a few
+With a temperature/humidity sensor, Home Assistant gets **Temperature** and **Humidity** on
+the device; with a BMP280 also **Pressure** (hPa, absolute station pressure; sea-level
+pressure is left to HA). The Status tab shows the readings. They are read every
+`app/th_interval` seconds (default 30) in single-shot (BMP280: forced) mode, so the sensors
+do not warm themselves; the BMP280's own temperature is not used. A sensor close to the board reads warm: keep it a few
 centimetres away on wires, and set **offsets** (Sensor tab, or `climate offset -1.5 0`),
-added to every reading. Shell: `climate` (reading), `climate interval 60`,
-`climate offset [<°C> <%RH>]`. Without a sensor nothing changes: no entities, no errors.
+added to every temperature/humidity reading (pressure has none). Shell: `climate`
+(readings), `climate interval 60`, `climate offset [<°C> <%RH>]`. Without a sensor nothing
+changes: no entities; without an AHT20 its driver logs one init error at boot.
 
 ## Clock
 

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * Tenths as text ("-1.5" <-> -15) for the climate readings and offsets. Pure C
+ * Tenths as text ("-1.5" <-> -15) for the climate readings and offsets, and the
+ * climate JSON (SPEC-0002). Pure C
  * (no kernel calls), so the unit tests build it for native_sim.
  */
 #include <errno.h>
@@ -50,4 +51,37 @@ int climate_parse_tenths(const char *s, int32_t min, int32_t max, int32_t *out)
 	}
 	*out = v;
 	return 0;
+}
+
+int climate_json(char *buf, size_t size, const struct climate *c)
+{
+	char v[12];
+	size_t n = 0;
+	int rc;
+
+	if (!c->ok && !c->p_ok) {
+		return 0;
+	}
+#define PUT(...)                                                                                   \
+	do {                                                                                       \
+		rc = snprintf(buf + n, size - n, __VA_ARGS__);                                     \
+		if (rc < 0 || (size_t)rc >= size - n) {                                            \
+			return -ENOMEM;                                                            \
+		}                                                                                  \
+		n += rc;                                                                           \
+	} while (0)
+	PUT("{");
+	if (c->ok) {
+		climate_format(v, sizeof(v), c->t);
+		PUT("\"temperature\":%s,", v);
+		climate_format(v, sizeof(v), c->h);
+		PUT("\"humidity\":%s,", v);
+	}
+	if (c->p_ok) {
+		climate_format(v, sizeof(v), c->p);
+		PUT("\"pressure\":%s,", v);
+	}
+#undef PUT
+	buf[n - 1] = '}'; /* the last comma */
+	return (int)n;
 }

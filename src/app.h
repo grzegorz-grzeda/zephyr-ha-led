@@ -121,14 +121,19 @@ int relay_on_for(int idx, uint32_t seconds);
 /* Apply a relay's auto-off (0 = never, max 86400 s; stored as app/relay<n>_auto). */
 int relay_set_auto(int idx, uint32_t seconds);
 
-/* Climate (climate.c): optional SHT3x on I2C0, readings in tenths. */
+/* Climate (climate.c): optional SHT3x or AHT20 (temperature, humidity) and BMP280
+ * (pressure) on I2C0, readings in tenths. */
 struct climate {
-	bool ok;    /* a reading is there */
+	bool ok;    /* a temperature/humidity reading is there */
 	int32_t t;  /* °C × 10 */
 	int32_t h;  /* %RH × 10 */
+	bool p_ok;  /* a pressure reading is there */
+	int32_t p;  /* hPa × 10 */
 };
-int climate_init(void); /* -ENODEV without a sensor */
-bool climate_present(void);
+int climate_init(void); /* -ENODEV without any sensor */
+bool climate_present(void);      /* a temperature/humidity sensor */
+const char *climate_name(void);  /* its chip ("SHT3x", "AHT20"), NULL without one */
+bool climate_has_pressure(void); /* a BMP280 */
 struct climate climate_get(void);
 /* Apply the read interval and offsets (stored as Fields): read again now. */
 int climate_set_interval(uint16_t s);
@@ -136,11 +141,14 @@ int climate_set_offsets(int16_t t, int16_t h);
 /* "-1.5" ↔ -15; parse accepts at most one decimal, checks min..max (tenths). */
 int climate_format(char *buf, size_t size, int32_t tenths);
 int climate_parse_tenths(const char *s, int32_t min, int32_t max, int32_t *out);
+/* <base>/climate: {"temperature":..,"humidity":..,"pressure":..} with the readings there are.
+ * Length, 0 with none, -ENOMEM if it does not fit. */
+int climate_json(char *buf, size_t size, const struct climate *c);
 
 /* Home Assistant (ha.c): the state changed, publish it (any thread, not an ISR). */
 void ha_state_changed(void);    /* the light */
 void ha_relays_changed(void);   /* a relay or its auto-off */
 void ha_settings_changed(void); /* effect speed/direction, cap, power-on policy */
-void ha_climate_changed(void);  /* new temperature/humidity reading */
+void ha_climate_changed(void);  /* new temperature/humidity/pressure reading */
 
 #endif

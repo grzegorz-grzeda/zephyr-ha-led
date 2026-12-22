@@ -49,6 +49,8 @@ static void set_variant(void)
 static void after(void *fixture)
 {
 	ARG_UNUSED(fixture);
+	zled_test_climate_name = NULL;
+	zled_test_pressure = false;
 	if (!changed) {
 		return;
 	}
@@ -143,6 +145,21 @@ ZTEST(zled_web, test_sensor_tab_matches_zled_with_a_sensor_and_offsets)
 {
 	set_variant();
 	zassert_str_equal(section(render(true), TAB_SENSOR), zg_tab_sensor_set);
+}
+
+/* SPEC-0002: the note names the chips found. */
+ZTEST(zled_web, test_sensor_tab_names_aht20_and_bmp280)
+{
+	zled_test_climate_name = "AHT20";
+	zled_test_pressure = true;
+	zassert_not_null(strstr(section(render(true), TAB_SENSOR), "<p>AHT20 and BMP280 found.</p>"));
+}
+
+ZTEST(zled_web, test_sensor_tab_with_a_bmp280_alone)
+{
+	zled_test_pressure = true;
+	zassert_not_null(strstr(section(render(false), TAB_SENSOR),
+				"<p>BMP280 found (pressure only).</p>"));
 }
 
 ZTEST_SUITE(zled_web, NULL, NULL, NULL, after, NULL);

@@ -6,5 +6,8 @@
 
 /* What the fake climate_present() answers (an SHT3x found at boot). */
 extern bool zled_test_climate_present;
+/* Its chip name when present (NULL: "SHT3x"), and whether a BMP280 was found. */
+extern const char *zled_test_climate_name;
+extern bool zled_test_pressure;
 
 #endif
