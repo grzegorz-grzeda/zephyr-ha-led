@@ -5,6 +5,20 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [1.1.0-rc.2] - 2026-12-30
+
+Release candidate for the bench check of the Node core's multi-network Wi-Fi (its SPEC-0003,
+ISSUE-0016) on iot-06: a GitHub pre-release, so Home Assistant does not offer it; install over SMP
+or USB.
+
+### Changed
+
+- **Node core v0.3.0-rc.1** (was v0.1.1): up to 4 Wi-Fi networks, edited on the Wi-Fi tab; with
+  2 or more the Node connects to the strongest and switches when the signal stays weak (settings
+  in the Roaming card, under `node/`); a "Visible networks" card with a Scan button; Setup mode
+  scans before its AP comes up; an "Access points" table on the Status tab; diagnostics add
+  `"bssid"` and `"networks"`. With 0 or 1 network the Node behaves as before. No new HA entities.
+
 ### Added
 
 - The configuration page's Relays tab names each relay's output ("Output GPIO18, active high."),
