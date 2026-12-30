@@ -37,7 +37,7 @@ jobs:
       - name: Version matches the tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}END{print a"."b"."c}' zephyr-ha-led/VERSION)
+          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}/^EXTRAVERSION/{e=$2}END{print a"."b"."c (e!="" ? "-" e : "")}' zephyr-ha-led/VERSION)
           echo "VERSION file: $v, tag: ${GITHUB_REF_NAME}"
           test "v$v" = "${GITHUB_REF_NAME}"
 
@@ -58,7 +58,7 @@ jobs:
         # signs it (scripts/sign_release.py). The dev-signed app is the same payload signed
         # with MCUboot's dev key, for a bench board running mcuboot-dev.
         run: |
-          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}END{print a"."b"."c}' zephyr-ha-led/VERSION)
+          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}/^EXTRAVERSION/{e=$2}END{print a"."b"."c (e!="" ? "-" e : "")}' zephyr-ha-led/VERSION)
           app=build/zephyr-ha-led/zephyr
           mkdir dist
           cp "$app/zephyr.bin" "dist/zephyr-ha-led-v$v.bin"
@@ -82,7 +82,7 @@ jobs:
           if grep -l "PRIVATE KEY" zephyr-ha-led/keys/*; then
             echo "a private key in keys/"; exit 1
           fi
-          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}END{print a"."b"."c}' zephyr-ha-led/VERSION)
+          v=$(awk -F' = ' '/^VERSION_MAJOR/{a=$2}/^VERSION_MINOR/{b=$2}/^PATCHLEVEL/{c=$2}/^EXTRAVERSION/{e=$2}END{print a"."b"."c (e!="" ? "-" e : "")}' zephyr-ha-led/VERSION)
           imgtool="python3 bootloader/mcuboot/scripts/imgtool.py"
           dev="dist/zephyr-ha-led-v$v.dev-signed.bin"
           python3 zephyr-ha-led/scripts/mcuboot_image.py same-payload \
@@ -189,9 +189,13 @@ jobs:
 
       - name: Draft release
         # A draft: Home Assistant reads releases/latest, which skips drafts. The owner signs
-        # the app and publishes the release with scripts/sign_release.py.
+        # the app and publishes the release with scripts/sign_release.py. A tag with a
+        # pre-release part (v1.1.0-rc.1, VERSION's EXTRAVERSION) becomes a GitHub pre-release,
+        # which releases/latest also skips: for SMP or USB tests only.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --title "$GITHUB_REF_NAME"
-          --notes-file notes.md --verify-tag
+        run: |
+          pre=()
+          case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --draft "${pre[@]}" \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

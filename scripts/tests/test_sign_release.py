@@ -94,26 +94,29 @@ def tearDownModule():
 class Release:
     """A draft release as CI leaves it, served by fake_gh.py."""
 
-    def __init__(self, root, dev_payload_seed=b"app"):
+    def __init__(self, root, dev_payload_seed=b"app", tag=VERSION, args=ARGS,
+                 prerelease=False):
         self.root = root
+        self.tag = tag
+        self.app = f"zephyr-ha-led-{tag}"
         self.assets = os.path.join(root, "gh", "assets")
         os.makedirs(self.assets)
-        bin_path = os.path.join(self.assets, APP + ".bin")
+        bin_path = os.path.join(self.assets, self.app + ".bin")
         with open(bin_path, "wb") as f:
             f.write(payload(b"app"))
-        self.write_args(ARGS)
+        self.write_args(args)
         dev_src = os.path.join(root, "dev-src.bin")
         with open(dev_src, "wb") as f:
             f.write(payload(dev_payload_seed))
-        imgtool("sign", *ARGS, "--key", Keys.path("dev"), dev_src,
-                os.path.join(self.assets, APP + ".dev-signed.bin"))
-        with open(os.path.join(self.assets, f"mcuboot-{VERSION}.bin"), "wb") as f:
+        imgtool("sign", *args, "--key", Keys.path("dev"), dev_src,
+                os.path.join(self.assets, self.app + ".dev-signed.bin"))
+        with open(os.path.join(self.assets, f"mcuboot-{tag}.bin"), "wb") as f:
             f.write(b"mcuboot")
         self.write_sums()
-        self.set_meta(isDraft=True, body="Release notes.\n")
+        self.set_meta(isDraft=True, isPrerelease=prerelease, body="Release notes.\n")
 
     def write_args(self, args):
-        with open(self.asset(APP + ".imgtool-args"), "w") as f:
+        with open(self.asset(self.app + ".imgtool-args"), "w") as f:
             f.write("\n".join(args) + "\n")
 
     def write_sums(self):
@@ -123,7 +126,7 @@ class Release:
             f.writelines(lines)
 
     def set_meta(self, **kw):
-        meta = {"tag": VERSION, "isDraft": True, "body": ""}
+        meta = {"tag": self.tag, "isDraft": True, "isPrerelease": False, "body": ""}
         meta.update(kw)
         with open(os.path.join(self.root, "gh", "release.json"), "w") as f:
             json.dump(meta, f)
@@ -180,7 +183,7 @@ class SignReleaseTest(unittest.TestCase):
             script = [SIGN_RELEASE_TEST_KEY, fingerprint(Keys.path("prod.pub"))]
         else:
             script = [SIGN_RELEASE]
-        cmd = [sys.executable, *script, VERSION,
+        cmd = [sys.executable, *script, release.tag,
                "--pubkey", pubkey or Keys.path("prod.pub"),
                "--key-dir", key_dir or self.key_dir, "--out-dir", self.out_dir,
                "--db", os.path.join(self.tmp, "vault.kdbx"), *extra]
@@ -239,6 +242,40 @@ class SignReleaseTest(unittest.TestCase):
         self.assertIn("home-fw-signing-a", meta["body"])
         self.assertIn(fingerprint(Keys.path("prod.pub")), meta["body"])
         self.assert_key_file_removed()
+
+    def test_pre_release_tag_signs_with_the_core_version_and_publishes(self):
+        tag = "v1.1.0-rc.1"
+        args = [a.replace("1.0.0+0", "1.1.0+0") for a in ARGS]
+        rel = Release(self.tmp, tag=tag, args=args, prerelease=True)
+        r = self.run_script(rel)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        signed = rel.asset(f"zephyr-ha-led-{tag}.signed.bin")
+        self.assertEqual(imgtool("verify", "-k", Keys.path("prod.pub"), signed,
+                                 check=False).returncode, 0)
+        self.assertIn("Home Assistant does not offer it", r.stdout)
+        self.assertFalse(rel.meta()["isDraft"])
+        self.assert_key_file_removed()
+
+    def test_pre_release_tag_on_a_release_not_marked_pre_release_is_refused(self):
+        args = [a.replace("1.0.0+0", "1.1.0+0") for a in ARGS]
+        rel = Release(self.tmp, tag="v1.1.0-rc.1", args=args, prerelease=False)
+        r = self.run_script(rel)
+        self.assert_refused_before_the_vault(r, rel)
+        self.assertIn("pre-release", r.stderr)
+
+    def test_pre_release_with_another_core_version_in_the_args_is_refused(self):
+        rel = Release(self.tmp, tag="v1.1.0-rc.1", args=ARGS, prerelease=True)
+        r = self.run_script(rel)
+        self.assert_refused_before_the_vault(r, rel)
+
+    def test_malformed_tags_are_refused(self):
+        rel = Release(self.tmp)
+        for tag in ("v1.1.0-", "v1.1.0-RC1", "v1.1.0-rc..1", "1.1.0", "v1.1.0+1"):
+            with self.subTest(tag):
+                rel.tag = tag
+                r = self.run_script(rel)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(self.kp_calls(), [])
 
     def test_key_file_is_private_in_ram_and_no_core_dump(self):
         rel = Release(self.tmp)

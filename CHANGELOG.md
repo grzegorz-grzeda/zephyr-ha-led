@@ -5,6 +5,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [1.1.0-rc.1] - 2026-12-30
+
+Release candidate for the bench check of SPEC-0002 on iot-06: a GitHub pre-release, so Home
+Assistant does not offer it; install over SMP or USB. Its MCUboot version is 1.1.0+0, the same as
+1.1.0's (MCUboot has no pre-release field), so 1.1.0 installs over it.
+
 ### Added
 
 - **AHT20 and BMP280 climate sensors** (SPEC-0002, ISSUE-0007), e.g. the common AHT20 + BMP280
@@ -12,6 +18,9 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
   SHT3x if fitted, else the AHT20 (same entities and `unique_id`s); a BMP280 adds the
   **Pressure** sensor in HA (`zled_<id>_pressure`, hPa) and `"pressure"` in
   `zled/<id>/climate` and the diagnostics. The Sensor tab and `climate` name the chips found.
+- **Pre-release tags** (`vX.Y.Z-rc.N`, `EXTRAVERSION` in `VERSION`): CI checks the tag against the
+  full version and creates the draft as a GitHub pre-release; `scripts/sign_release.py` accepts
+  them, refuses one not marked pre-release, and checks the imgtool `--version` against `X.Y.Z`.
 
 ## [1.0.0] - 2026-12-22
 

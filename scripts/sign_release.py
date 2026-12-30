@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Sign a zled release with the production key and publish it (the owner, on their machine).
 
-    scripts/sign_release.py vX.Y.Z [--dry-run]
+    scripts/sign_release.py vX.Y.Z[-PRE] [--dry-run]
 
 CI leaves a draft release with the unsigned app (zephyr-ha-led-vX.Y.Z.bin), the imgtool sign
 arguments of its build (.imgtool-args), the same app signed with MCUboot's dev key
@@ -21,6 +21,10 @@ arguments of its build (.imgtool-args), the same app signed with MCUboot's dev k
 5. uploads it, adds it to SHA256SUMS, notes the key and its fingerprint in the release notes and,
    after a y/N question, publishes the draft. --dry-run stops after step 4 (no upload) and leaves
    the signed image in --out-dir.
+
+A pre-release tag (vX.Y.Z-rc.1, from VERSION's EXTRAVERSION) must be a GitHub pre-release:
+Home Assistant's releases/latest skips those, so it is published for SMP or USB tests only. Its
+image carries MCUboot version X.Y.Z+0 (MCUboot has no pre-release field).
 
 Key material is never printed: only names and SHA-256 fingerprints (of the DER public key).
 Needs gh (logged in) and imgtool (the Zephyr venv). Commands overridable for tests: ZLED_GH,
@@ -236,7 +240,8 @@ def sign(args, imgtool, sign_args, app_bin, out):
 
 def sign_release(args):
     tag = args.version
-    version = tag[1:]
+    prerelease = "-" in tag
+    version = tag[1:].split("-", 1)[0]  # MCUboot's X.Y.Z: no pre-release field
     gh = command("ZLED_GH", "gh")
     imgtool = command("ZLED_IMGTOOL", "imgtool")
     repo = ["-R", args.repo] if args.repo else []
@@ -254,10 +259,12 @@ def sign_release(args):
     print(f"imgtool {run(imgtool + ['version']).strip()}")
     run(gh + ["auth", "status"], cwd=REPO_ROOT)
 
-    meta = json.loads(run(gh + ["release", "view", tag, *repo, "--json", "isDraft"],
-                          cwd=REPO_ROOT))
+    meta = json.loads(run(gh + ["release", "view", tag, *repo, "--json",
+                                "isDraft,isPrerelease"], cwd=REPO_ROOT))
     if not meta.get("isDraft"):
         raise Refused(f"release {tag} is not a draft: already published?")
+    if prerelease and not meta.get("isPrerelease"):
+        raise Refused(f"release {tag} is not marked pre-release: Home Assistant would offer it")
 
     with tempfile.TemporaryDirectory(prefix="zled-release-") as tmp:
         assets = os.path.join(tmp, "assets")
@@ -307,7 +314,9 @@ def sign_release(args):
         print(f"uploaded {names['.signed.bin']} and SHA256SUMS to the draft {tag}")
 
     try:
-        answer = input(f"Publish {tag} now (Home Assistant offers it as the update)? [y/N] ")
+        offer = ("a pre-release: Home Assistant does not offer it" if prerelease
+                 else "Home Assistant offers it as the update")
+        answer = input(f"Publish {tag} now ({offer})? [y/N] ")
     except EOFError:
         answer = ""
     if answer.strip().lower() not in ("y", "yes"):
@@ -322,7 +331,7 @@ def sign_release(args):
 def parse_args(argv):
     env = os.environ.get
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("version", help="release tag, vX.Y.Z")
+    p.add_argument("version", help="release tag, vX.Y.Z or vX.Y.Z-PRE (e.g. v1.1.0-rc.1)")
     p.add_argument("--dry-run", action="store_true",
                    help="sign and verify locally, upload nothing")
     p.add_argument("--db", default=env("ZLED_SIGN_DB", os.path.expanduser("~/Passwords.kdbx")),
@@ -339,8 +348,8 @@ def parse_args(argv):
     p.add_argument("--out-dir", default=".", help="where --dry-run leaves the signed image")
     p.add_argument("-R", "--repo", help="GitHub OWNER/REPO (default: this checkout's)")
     args = p.parse_args(argv)
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", args.version):
-        p.error(f"version {args.version!r} is not vX.Y.Z")
+    if not re.fullmatch(r"v\d+\.\d+\.\d+(-[a-z0-9]+(\.[a-z0-9]+)*)?", args.version):
+        p.error(f"version {args.version!r} is not vX.Y.Z or vX.Y.Z-PRE")
     return args
 
 
