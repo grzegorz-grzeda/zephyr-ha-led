@@ -5,6 +5,32 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+Released at the owner's request. Checked on iot-06 as 1.1.0-rc.2: it boots, connects to Wi-Fi
+and MQTT, and the image is confirmed, with one Stored network and no climate module fitted. Not
+yet checked on a board: the AHT20 and BMP280 sensors, Wi-Fi roaming with 2 or more networks, and
+the Node core's MQTT reconnect fix. It installs over 1.1.0-rc.N (same MCUboot version 1.1.0+0).
+
+### Added
+
+- **AHT20 and BMP280 climate sensors** (SPEC-0002): **Pressure** in HA when a BMP280 is fitted;
+  details under 1.1.0-rc.1.
+- **Up to 4 Wi-Fi networks with roaming** (Node core v0.3.0, its SPEC-0003): they are edited on
+  the Wi-Fi tab, with a scan list and Roaming settings. With 0 or 1 network the Node behaves as
+  before. No new HA entities.
+- The Relays tab names each relay's output pin.
+
+### Changed
+
+- **Node core v0.3.0** (was v0.1.1, 1.0.0's).
+
+### Fixed
+
+- From Node core v0.3.0: MQTT reconnects after a short Wi-Fi drop even if the network-up event
+  was lost (iot-11 stayed off MQTT for 3 h on 2026-12-30), and ends a session when the broker
+  stops answering pings.
+
 ## [1.1.0-rc.2] - 2026-12-30
 
 Release candidate for the bench check of the Node core's multi-network Wi-Fi (its SPEC-0003,
