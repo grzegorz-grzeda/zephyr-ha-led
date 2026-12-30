@@ -26,7 +26,7 @@ Tested on a **nanoESP32-C6 v1.0** (on-board WS2812 on GPIO8), built for the
 | LED | `led_strip` API, WS2812 over I2S; one build for the board's LED (GPIO8) or a strip on GPIO22 or another free pin (up to 300 LEDs), pin and length set at runtime |
 | Clock | SNTP (router's server from DHCP, else `pool.ntp.org`), POSIX time zone with daylight saving, real-time log timestamps |
 | Climate | Optional sensors on I2C (GPIO6/7): SHT3x or AHT20 (temperature, humidity), BMP280 (pressure) in HA, offsets, read interval |
-| Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches |
+| Relays | 4 GPIO outputs (`zephyr,user` `relay-gpios`), off at boot by default, HA switches; the Relays tab names each output pin |
 | CI/CD | GitHub Actions: build and unit tests (`native_sim`) on every push and PR; tag `v*` → draft release (unsigned app and its imgtool arguments, dev-signed app, production and dev MCUboot, SPDX SBOM); the owner signs the app locally and publishes |
 | Shell | UART console: `wifi`, `net`, `kernel`, `settings`, `led`, `relay`, `climate`, `node` (`node config`, `node clock`, `node diag`, `node fota`, `node web`) |
 | FOTA | MCUmgr SMP over UDP (port 1337): image + OS groups |

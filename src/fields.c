@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/sys/util.h>
 #include <node/config.h>
 #include <node/web.h>
@@ -156,8 +157,30 @@ static void relay_auto_changed(const struct node_field *f)
 	relay_set_auto(idx, app_cfg.relay_auto_s[idx]);
 }
 
+/* Each card names its output, from the devicetree: pin and polarity of relay-gpios. "GPIO<n>"
+ * as on the ESP32-C6, which has one GPIO port. */
+#define RELAY_PIN(node, prop, idx) DT_GPIO_PIN_BY_IDX(node, prop, idx),
+#define RELAY_LOW(node, prop, idx) ((DT_GPIO_FLAGS_BY_IDX(node, prop, idx) & GPIO_ACTIVE_LOW) != 0),
+#if RELAYS > 0
+static const uint8_t relay_pins[] = {
+	DT_FOREACH_PROP_ELEM(DT_PATH(zephyr_user), relay_gpios, RELAY_PIN)};
+static const bool relay_low[] = {
+	DT_FOREACH_PROP_ELEM(DT_PATH(zephyr_user), relay_gpios, RELAY_LOW)};
+
+static void relay_note(struct node_html *out, int i)
+{
+	node_html_printf(out, "<p>Output GPIO%u, active %s.</p>", relay_pins[i],
+			 relay_low[i] ? "low" : "high");
+}
+#endif
+
 #define RELAY_FIELDS_(i, n)                                                                        \
-	NODE_FIELDS_DEFINE_EX(app_g60_relay##n, "Relays", "Relay " #n, NODE_FG_GRID,              \
+	static void relay##n##_note(struct node_html *out)                                         \
+	{                                                                                          \
+		relay_note(out, i);                                                                \
+	}                                                                                          \
+	NODE_FIELDS_DEFINE_NOTE(app_g60_relay##n, "Relays", "Relay " #n, NODE_FG_GRID,            \
+		relay##n##_note,                                                                   \
 		POLICY("relay" #n "_boot", app_cfg.relay_boot[i], NULL),                           \
 		NUM(NODE_FT_UINT, "relay" #n "_auto", "Auto-off (s)", app_cfg.relay_auto_s[i], 0,  \
 		    86400, 0, "0 = never", relay_auto_changed))

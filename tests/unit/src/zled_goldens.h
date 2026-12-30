@@ -304,21 +304,24 @@ static const char zg_tab_light_def[] =
 	"></div>";
 
 static const char zg_tab_relays_def[] =
-	"<div class=c><h2>Relay 1</h2><div class=g><label>At power-on<select name=relay1_"
-	"boot><option selected>off</option><option>on</option><option>last</option></sele"
-	"ct></label><label>Auto-off (s)<input type=number name=relay1_auto min=0 max=8640"
-	"0 value=0><small>0 = never</small></label></div></div><div class=c><h2>Relay 2</"
-	"h2><div class=g><label>At power-on<select name=relay2_boot><option selected>off<"
-	"/option><option>on</option><option>last</option></select></label><label>Auto-off"
-	" (s)<input type=number name=relay2_auto min=0 max=86400 value=0><small>0 = never"
-	"</small></label></div></div><div class=c><h2>Relay 3</h2><div class=g><label>At "
-	"power-on<select name=relay3_boot><option selected>off</option><option>on</option"
-	"><option>last</option></select></label><label>Auto-off (s)<input type=number nam"
-	"e=relay3_auto min=0 max=86400 value=0><small>0 = never</small></label></div></di"
-	"v><div class=c><h2>Relay 4</h2><div class=g><label>At power-on<select name=relay"
-	"4_boot><option selected>off</option><option>on</option><option>last</option></se"
-	"lect></label><label>Auto-off (s)<input type=number name=relay4_auto min=0 max=86"
-	"400 value=0><small>0 = never</small></label></div></div>";
+	/* Each card names its output pin, from relay-gpios (not in zled v0.20.1). */
+	"<div class=c><h2>Relay 1</h2><p>Output GPIO18, active high.</p><div class=g><lab"
+	"el>At power-on<select name=relay1_boot><option selected>off</option><option>on</"
+	"option><option>last</option></select></label><label>Auto-off (s)<input type=numb"
+	"er name=relay1_auto min=0 max=86400 value=0><small>0 = never</small></label></di"
+	"v></div><div class=c><h2>Relay 2</h2><p>Output GPIO19, active high.</p><div clas"
+	"s=g><label>At power-on<select name=relay2_boot><option selected>off</option><opt"
+	"ion>on</option><option>last</option></select></label><label>Auto-off (s)<input t"
+	"ype=number name=relay2_auto min=0 max=86400 value=0><small>0 = never</small></la"
+	"bel></div></div><div class=c><h2>Relay 3</h2><p>Output GPIO20, active high.</p><"
+	"div class=g><label>At power-on<select name=relay3_boot><option selected>off</opt"
+	"ion><option>on</option><option>last</option></select></label><label>Auto-off (s)"
+	"<input type=number name=relay3_auto min=0 max=86400 value=0><small>0 = never</sm"
+	"all></label></div></div><div class=c><h2>Relay 4</h2><p>Output GPIO21, active hi"
+	"gh.</p><div class=g><label>At power-on<select name=relay4_boot><option selected>"
+	"off</option><option>on</option><option>last</option></select></label><label>Auto"
+	"-off (s)<input type=number name=relay4_auto min=0 max=86400 value=0><small>0 = n"
+	"ever</small></label></div></div>";
 
 static const char zg_tab_sensor_def[] =
 	/* SPEC-0002: the note lists every chip zled looks for (was "No SHT3x found ..."). */
@@ -352,21 +355,24 @@ static const char zg_tab_light_set[] =
 	"l></div>";
 
 static const char zg_tab_relays_set[] =
-	"<div class=c><h2>Relay 1</h2><div class=g><label>At power-on<select name=relay1_"
-	"boot><option selected>off</option><option>on</option><option>last</option></sele"
-	"ct></label><label>Auto-off (s)<input type=number name=relay1_auto min=0 max=8640"
-	"0 value=0><small>0 = never</small></label></div></div><div class=c><h2>Relay 2</"
-	"h2><div class=g><label>At power-on<select name=relay2_boot><option>off</option><"
-	"option>on</option><option selected>last</option></select></label><label>Auto-off"
-	" (s)<input type=number name=relay2_auto min=0 max=86400 value=0><small>0 = never"
-	"</small></label></div></div><div class=c><h2>Relay 3</h2><div class=g><label>At "
-	"power-on<select name=relay3_boot><option selected>off</option><option>on</option"
-	"><option>last</option></select></label><label>Auto-off (s)<input type=number nam"
-	"e=relay3_auto min=0 max=86400 value=300><small>0 = never</small></label></div></"
-	"div><div class=c><h2>Relay 4</h2><div class=g><label>At power-on<select name=rel"
-	"ay4_boot><option selected>off</option><option>on</option><option>last</option></"
-	"select></label><label>Auto-off (s)<input type=number name=relay4_auto min=0 max="
-	"86400 value=0><small>0 = never</small></label></div></div>";
+	/* Each card names its output pin, from relay-gpios (not in zled v0.20.1). */
+	"<div class=c><h2>Relay 1</h2><p>Output GPIO18, active high.</p><div class=g><lab"
+	"el>At power-on<select name=relay1_boot><option selected>off</option><option>on</"
+	"option><option>last</option></select></label><label>Auto-off (s)<input type=numb"
+	"er name=relay1_auto min=0 max=86400 value=0><small>0 = never</small></label></di"
+	"v></div><div class=c><h2>Relay 2</h2><p>Output GPIO19, active high.</p><div clas"
+	"s=g><label>At power-on<select name=relay2_boot><option>off</option><option>on</o"
+	"ption><option selected>last</option></select></label><label>Auto-off (s)<input t"
+	"ype=number name=relay2_auto min=0 max=86400 value=0><small>0 = never</small></la"
+	"bel></div></div><div class=c><h2>Relay 3</h2><p>Output GPIO20, active high.</p><"
+	"div class=g><label>At power-on<select name=relay3_boot><option selected>off</opt"
+	"ion><option>on</option><option>last</option></select></label><label>Auto-off (s)"
+	"<input type=number name=relay3_auto min=0 max=86400 value=300><small>0 = never</"
+	"small></label></div></div><div class=c><h2>Relay 4</h2><p>Output GPIO21, active "
+	"high.</p><div class=g><label>At power-on<select name=relay4_boot><option selecte"
+	"d>off</option><option>on</option><option>last</option></select></label><label>Au"
+	"to-off (s)<input type=number name=relay4_auto min=0 max=86400 value=0><small>0 ="
+	" never</small></label></div></div>";
 
 static const char zg_tab_sensor_set[] =
 	"<div class=c><h2>Temperature and humidity</h2><p>SHT3x found.</p><div class=g><l"

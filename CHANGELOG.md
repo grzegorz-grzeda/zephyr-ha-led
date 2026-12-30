@@ -5,6 +5,11 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+### Added
+
+- The configuration page's Relays tab names each relay's output ("Output GPIO18, active high."),
+  taken from the devicetree's `relay-gpios`.
+
 ## [1.1.0-rc.1] - 2026-12-30
 
 Release candidate for the bench check of SPEC-0002 on iot-06: a GitHub pre-release, so Home

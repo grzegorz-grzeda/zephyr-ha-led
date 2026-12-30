@@ -5,6 +5,7 @@
  * fixed config): the tab bar, the Device card with Identify (Status tab), and the Light, Relays
  * and Sensor tabs, with the defaults and with values set (ZG "set" variant below).
  */
+#include <stdio.h>
 #include <string.h>
 #include <zephyr/ztest.h>
 #include <node/config.h>
@@ -145,6 +146,19 @@ ZTEST(zled_web, test_sensor_tab_matches_zled_with_a_sensor_and_offsets)
 {
 	set_variant();
 	zassert_str_equal(section(render(true), TAB_SENSOR), zg_tab_sensor_set);
+}
+
+/* Each relay card names its output from the devicetree (boards/native_sim.overlay: GPIO18-21). */
+ZTEST(zled_web, test_relay_cards_name_their_devicetree_pins)
+{
+	const char *tab = section(render(false), TAB_RELAYS);
+	char want[64];
+
+	for (int n = 1; n <= 4; n++) {
+		snprintf(want, sizeof(want), "<h2>Relay %d</h2><p>Output GPIO%d, active high.</p>", n,
+			 17 + n);
+		zassert_not_null(strstr(tab, want), "%s", want);
+	}
 }
 
 /* SPEC-0002: the note names the chips found. */
