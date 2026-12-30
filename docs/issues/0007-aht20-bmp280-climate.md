@@ -7,7 +7,7 @@ spec: SPEC-0002
 group: sensors
 related: [arch/overview]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-30
 ---
 
 # ISSUE-0007: Read an AHT20 and a BMP280, publish pressure
@@ -26,6 +26,10 @@ updated: 2026-12-22
 ## Test plan
 
 Unit: `climate_json()` for T/RH only, pressure only, both, none; Discovery with/without the BMP280. Hardware: module on GPIO6/7, 3.3 V, restart, `climate` on the console, `mosquitto_sub zled/+/climate`.
+
+## Log
+
+- 2026-12-30: v1.1.0-rc.1 (owner-signed pre-release) on iot-06 over SMP, confirmed after MQTT; without the module `climate` prints `no climate sensor`, the Node runs as before. Module check still open.
 
 ## Out of scope
 
